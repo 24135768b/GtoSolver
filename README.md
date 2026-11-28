@@ -1,126 +1,76 @@
-# Desktop Postflop
+# GTO Solver
 
-> [!IMPORTANT]
-> **As of October 2023, I have started developing a poker solver as a business and have decided to suspend development of this open-source project. See [this issue] for more information.**
+A free, open-source GTO solver for Texas hold'em postflop spots, packaged as a
+desktop app (Tauri + Vue 3 + Rust).
 
-[this issue]: https://github.com/b-inary/postflop-solver/issues/46
+This is a fork of [Desktop Postflop] by Wataru Inariba. The upstream
+[postflop-solver] engine is vendored in `engine/` so it can be changed along
+with the app. The upstream projects stopped development in October 2023.
 
----
+[Desktop Postflop]: https://github.com/b-inary/desktop-postflop
+[postflop-solver]: https://github.com/b-inary/postflop-solver
 
-**Desktop Postflop** is a free, open-source GTO solver for Texas hold'em poker.
+## Differences from upstream
 
-This is a port of [WASM Postflop] to a native desktop application using the [Tauri] framework.
-Since WASM Postflop works on web browsers, it is more suitable for casual use.
-However, if you want to use the solver for more serious purposes, please consider trying Desktop Postflop.
+- **Vendored engine.** `engine/` is a local copy of `postflop-solver`,
+  referenced by path from `src-tauri/Cargo.toml`.
+- **Builds on stable Rust.** The nightly-only `custom-alloc` feature is off.
+  Memory compression still works, because it is a runtime option.
+- **Modern rustc fix.** `engine/src/action_tree.rs` is patched for the
+  `dangerous_implicit_autorefs` lint, which is deny-by-default since rustc 1.91.
+- **Preflop range library.** A "Preflop Ranges" page in the sidebar lets you
+  browse 6-max, 9-max, heads-up and MTT preflop ranges and copy a spot straight
+  into the OOP or IP range editor.
 
-[WASM Postflop]: https://github.com/b-inary/wasm-postflop
-[Tauri]: https://tauri.app/
+## Requirements
 
-**Related repositories**
-- Solver engine: https://github.com/b-inary/postflop-solver
-
-## Comparison to WASM Postflop
-
-- **Shared features**:
-  - Free to use and open-source
-  - Same solver engine and user interface
-- **Advantages**:
-  - Faster computation
-  - Able to use more than 4GB of memory
-- **Disadvantages**:
-  - Needs to download the program and trust the execution
-  - macOS builds are not distributed (you need to build the app yourself)
-
-See the [WASM Postflop repository] for more detailed comparisons, including some commercial solvers.
-
-[WASM Postflop repository]: https://github.com/b-inary/wasm-postflop#comparison
-
-## Supported environments
-
-- OS
-  - Windows: 10/11
-  - macOS: 11.7 and later
-    - We do not distribute macOS builds because we are not enrolled in the Apple Developer Program and cannot sign the app (please see the "Build" section below and build it yourself).
-  - Linux: glibc 2.31 and later (e.g., Ubuntu 20.04 and later)
-- CPU
-  - x86-64: must support AVX2 instructions
-    - Intel: Haswell (2013) and later
-    - AMD: Zen (1st gen; 2017) and later
-    - If you have a CPU without AVX2 support, you can modify `src-tauri/.cargo/config.toml` and build it yourself.
-  - Apple silicon: M1 and later
-
-## Download
-
-You can download the app from the [GitHub releases page].
-
-[GitHub releases page]: https://github.com/b-inary/desktop-postflop/releases
-
-- Windows
-  - The installer version (.msi) automatically installs dependent runtimes.
-  - The portable version (.exe) requires the [WebView2 runtime] to be installed.
-    - In most cases, the runtime should already be installed on Windows 10/11.
-- Linux
-  - AppImage should work on most Linux distributions.
-  - Alternatively, the .deb package is available for Debian-based distributions, including Ubuntu.
-
-[WebView2 runtime]: https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section
-
-## Uninstall
-
-On Windows, please remove the following folder after the regular uninstallation to completely uninstall Desktop Postflop:
-
-```
-C:\Users\<username>\AppData\Local\b-inary.desktop-postflop
-```
+- Windows 10/11, macOS 11.7+, or Linux with glibc 2.31+
+- x86-64 CPU with AVX2 (Intel Haswell / AMD Zen or newer), or Apple silicon.
+  Without AVX2, remove the flag in `src-tauri/.cargo/config.toml` and rebuild.
 
 ## Build
 
-[Rust] and [Node.js] need to be installed to build.
-On Linux, you will also need to install some dependencies; please see the [Tauri documentation] for details.
-For better performance, we also recommend installing the Rust nightly channel:
+Install [Rust] (stable) and [Node.js] 20+. On Linux, also install the
+[Tauri prerequisites]. Then:
 
 ```sh
-$ rustup install nightly
-$ rustup default nightly
+npm install
+npm run tauri dev      # run the app with hot reload
+npm run tauri build    # release build
 ```
 
-Then clone this reporitory and run the following commands:
-
-```sh
-$ npm install
-$ npm run tauri build
-```
-
-If the build was successful, you should be able to find the application in the `src-tauri/target/release/bundle/` directory.
-
-If you want to use stable Rust instead of nightly Rust, please modify the following line in `src-tauri/Cargo.toml` (performance will be sacrificed):
-
-```diff
-[dependencies]
-...
-- postflop-solver = { git = "https://github.com/b-inary/postflop-solver", features = ["custom-alloc"] }
-+ postflop-solver = { git = "https://github.com/b-inary/postflop-solver" }
-```
+The installer and executable end up in `src-tauri/target/release/bundle/`.
 
 [Rust]: https://www.rust-lang.org/learn/get-started
 [Node.js]: https://nodejs.org/en/
-[Tauri documentation]: https://tauri.app/v1/guides/getting-started/prerequisites/#setting-up-linux
+[Tauri prerequisites]: https://tauri.app/v1/guides/getting-started/prerequisites/
 
-## ~~Roadmap (in order of priority)~~
+## Development
 
-- Results saving/loading feature ([#8](https://github.com/b-inary/desktop-postflop/issues/8))
-- Hand filter feature for the result viewer ([#6](https://github.com/b-inary/desktop-postflop/issues/6))
-- Node-locking feature
-- Short deck support
-- Aggregated reporting feature for multiple flops
-- GTO training mode ([#9](https://github.com/b-inary/desktop-postflop/issues/9))
+See [DEVELOP.md](DEVELOP.md) for the architecture, the solve flow, the
+directory map, and how to add a new backend command.
+
+## Uninstall
+
+On Windows, after uninstalling, delete this folder to remove saved data:
+
+```
+C:\Users\<username>\AppData\Local\local.gto-solver
+```
 
 ## License
 
-Copyright (C) 2022 Wataru Inariba
+Copyright (C) 2022 Wataru Inariba (original Desktop Postflop and
+postflop-solver). Modifications are by the contributors to this fork.
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
 
-This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Affero General Public License for more details.
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 
-You should have received a copy of the GNU Affero General Public License along with this program.  If not, see <https://www.gnu.org/licenses/>.
+You should have received a copy of the GNU Affero General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>.
