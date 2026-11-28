@@ -143,14 +143,7 @@
   <div v-if="!isTreeError" class="flex gap-3">
     <button
       class="button-base button-blue"
-      :disabled="
-        isSelectedTerminal ||
-        isAfterAllin ||
-        betAmount < minAmount ||
-        betAmount > maxAmount ||
-        betAmount % 1 !== 0 ||
-        existingAmounts.includes(betAmount)
-      "
+      :disabled="!canAddBet"
       @click="addBetAction"
     >
       Add Bet Action
@@ -356,6 +349,19 @@ const existingAmounts = computed(() => {
   }
   return ret;
 });
+
+const isAddingBet = ref(false);
+
+const canAddBet = computed(
+  () =>
+    !isAddingBet.value &&
+    !isSelectedTerminal.value &&
+    !isAfterAllin.value &&
+    betAmount.value >= minAmount.value &&
+    betAmount.value <= maxAmount.value &&
+    betAmount.value % 1 === 0 &&
+    !existingAmounts.value.includes(betAmount.value)
+);
 
 const addedLines = ref(await invokes.treeAddedLines());
 const removedLines = ref(await invokes.treeRemovedLines());
@@ -613,12 +619,22 @@ const play = async (spotIndex: number, actionIndex: number) => {
 };
 
 const addBetAction = async () => {
-  const isRaise = totalBetAmount.value[0] !== totalBetAmount.value[1];
-  await invokes.treeAddBetAction(betAmount.value, isRaise);
-  await selectSpot(selectedSpotIndex.value, false, true, false);
-  addedLines.value = await invokes.treeAddedLines();
-  removedLines.value = await invokes.treeRemovedLines();
-  invalidLines.value = await invokes.treeInvalidTerminals();
+  // Enter in the amount box bypasses the button's disabled state, and a fast
+  // double-click can fire twice before it updates, so check again here.
+  if (!canAddBet.value) return;
+  isAddingBet.value = true;
+  try {
+    const isRaise = totalBetAmount.value[0] !== totalBetAmount.value[1];
+    await invokes.treeAddBetAction(betAmount.value, isRaise);
+    await selectSpot(selectedSpotIndex.value, false, true, false);
+    addedLines.value = await invokes.treeAddedLines();
+    removedLines.value = await invokes.treeRemovedLines();
+    invalidLines.value = await invokes.treeInvalidTerminals();
+  } catch (e) {
+    console.error("Failed to add bet action:", e);
+  } finally {
+    isAddingBet.value = false;
+  }
 };
 
 const removeSelectedNode = async () => {

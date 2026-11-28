@@ -235,13 +235,16 @@ pub fn tree_back_to_root(tree_state: tauri::State<Mutex<ActionTree>>) {
 }
 
 #[tauri::command]
-pub fn tree_apply_history(tree_state: tauri::State<Mutex<ActionTree>>, line: Vec<String>) {
+pub fn tree_apply_history(
+    tree_state: tauri::State<Mutex<ActionTree>>,
+    line: Vec<String>,
+) -> Result<(), String> {
     let mut tree = tree_state.lock().unwrap();
     let line = line
         .iter()
         .map(|l| decode_action(l.as_str()))
         .collect::<Vec<_>>();
-    tree.apply_history(&line).unwrap();
+    tree.apply_history(&line)
 }
 
 #[tauri::command]
@@ -268,37 +271,43 @@ pub fn tree_add_bet_action(
     tree_state: tauri::State<Mutex<ActionTree>>,
     amount: i32,
     is_raise: bool,
-) {
+) -> Result<(), String> {
     let mut tree = tree_state.lock().unwrap();
     let action = match is_raise {
         false => Action::Bet(amount),
         true => Action::Raise(amount),
     };
-    tree.add_action(action).unwrap();
+    tree.add_action(action)
 }
 
 #[tauri::command]
-pub fn tree_remove_current_node(tree_state: tauri::State<Mutex<ActionTree>>) {
+pub fn tree_remove_current_node(tree_state: tauri::State<Mutex<ActionTree>>) -> Result<(), String> {
     let mut tree = tree_state.lock().unwrap();
-    tree.remove_current_node().unwrap();
+    tree.remove_current_node()
 }
 
 #[tauri::command]
-pub fn tree_delete_added_line(tree_state: tauri::State<Mutex<ActionTree>>, line: String) {
-    let mut tree = tree_state.lock().unwrap();
-    let line = line
-        .split(&['-', '|'][..])
-        .map(decode_action)
-        .collect::<Vec<_>>();
-    tree.remove_line(&line).unwrap();
-}
-
-#[tauri::command]
-pub fn tree_delete_removed_line(tree_state: tauri::State<Mutex<ActionTree>>, line: String) {
+pub fn tree_delete_added_line(
+    tree_state: tauri::State<Mutex<ActionTree>>,
+    line: String,
+) -> Result<(), String> {
     let mut tree = tree_state.lock().unwrap();
     let line = line
         .split(&['-', '|'][..])
         .map(decode_action)
         .collect::<Vec<_>>();
-    tree.add_line(&line).unwrap();
+    tree.remove_line(&line)
+}
+
+#[tauri::command]
+pub fn tree_delete_removed_line(
+    tree_state: tauri::State<Mutex<ActionTree>>,
+    line: String,
+) -> Result<(), String> {
+    let mut tree = tree_state.lock().unwrap();
+    let line = line
+        .split(&['-', '|'][..])
+        .map(decode_action)
+        .collect::<Vec<_>>();
+    tree.add_line(&line)
 }
