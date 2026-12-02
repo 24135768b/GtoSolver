@@ -3,8 +3,9 @@
 An open-source postflop GTO solver (desktop app). This is a clean, buildable
 fork of [`b-inary/desktop-postflop`](https://github.com/b-inary/desktop-postflop)
 with the [`postflop-solver`](https://github.com/b-inary/postflop-solver) engine
-**vendored locally** (`engine/`) so we can modify the engine too. It is the
-open-source ancestor of the commercial "GTO Nexus" app, built to be extended.
+**vendored locally** (`engine/`) so we can modify the engine too. The free
+"GTO Nexus" app is built on the same upstream codebase; this fork is meant to
+be extended in the open.
 
 License: **AGPL-3.0-or-later** (inherited from both upstream projects). If you
 distribute builds, you must offer the source under the same license.
@@ -149,12 +150,12 @@ Rules of thumb:
 
 ## 6. Relationship to GTO Nexus
 
-GTO Nexus is a closed, commercial build of this same codebase with extras bolted
-on: a license/activation layer (Clerk auth), telemetry, an AI "coach", and a
-"trainer" mode. None of that is here (nor open source). The reverse-engineering
-notes and the extracted (minified, non-editable) GTO Nexus frontend live in
-`D:\poker\ReverseNexus` and are useful **only as a visual/UX reference** if we
-later want to restyle this app toward the GTO Nexus look.
+GTO Nexus is a free app built on the same upstream codebase, with extra
+features such as account sign-in (Clerk), telemetry, an AI "coach" and a
+"trainer" mode. None of those are in this repo. Local notes and the GTO Nexus
+frontend files kept in `D:\poker\ReverseNexus` (not part of this repo) are
+used **only as a visual/UX reference** if we later want to restyle this app
+toward the GTO Nexus look.
 
 ## 7. Feature: Preflop range library (sidebar → "Preflop Ranges")
 
