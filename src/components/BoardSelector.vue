@@ -38,7 +38,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { useConfigStore } from "../store";
 import { cardText, parseCardString } from "../utils";
 import BoardSelectorCard from "./BoardSelectorCard.vue";
@@ -83,6 +83,14 @@ const onBoardTextChange = () => {
   new Set(cardIds).forEach((cardId) => toggleCard(cardId, false));
   setBoardTextFromButtons();
 };
+
+// keep the text box in sync when the board is set from elsewhere
+// (e.g. restored from the last session on startup)
+watch(
+  () => config.board.join(","),
+  () => setBoardTextFromButtons(),
+  { immediate: true }
+);
 
 const clearBoard = () => {
   config.board = [];
