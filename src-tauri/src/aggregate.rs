@@ -1,9 +1,11 @@
-//! Turn aggregate report: solve one turn-start game per turn card and
-//! summarize the strategy at a few fixed turn decision points.
+//! Turn / river aggregate reports: solve one game per next card, starting on
+//! that street, and summarize the strategy at a few fixed decision points.
 //!
-//! Each call solves a single turn card in its own `PostFlopGame`, so the
-//! main solve (the `PostFlopGame` held in Tauri state) is never touched. The
-//! frontend loops over turn cards to show progress and allow stopping.
+//! Given a 3-card board, each call solves one turn card (game starts on the
+//! turn). Given a 4-card board, it solves one river card (game starts on the
+//! river). Each call uses its own `PostFlopGame`, so the main solve (the
+//! `PostFlopGame` held in Tauri state) is never touched. The frontend loops
+//! over the cards to show progress and allow stopping.
 
 use crate::range::RangeManager;
 use crate::solver::{actions, weighted_average};
@@ -23,12 +25,12 @@ pub struct AggregateNode {
 }
 
 #[derive(Serialize, Default)]
-pub struct AggregateTurnResult {
+pub struct AggregateResult {
     error: Option<String>,
     iterations: u32,
     /// Exploitability in chips.
     exploitability: f64,
-    /// Turn-root equity and EV (chips) for [OOP, IP].
+    /// Street-root equity and EV (chips) for [OOP, IP].
     equity: [f64; 2],
     ev: [f64; 2],
     combos: [f64; 2],
@@ -36,8 +38,8 @@ pub struct AggregateTurnResult {
     nodes: Vec<AggregateNode>,
 }
 
-fn error_result(message: String) -> AggregateTurnResult {
-    AggregateTurnResult {
+fn error_result(message: String) -> AggregateResult {
+    AggregateResult {
         error: Some(message),
         ..Default::default()
     }
@@ -135,11 +137,11 @@ fn node_at(game: &mut PostFlopGame, path: &[fn(&PostFlopGame) -> Option<usize>])
 
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-pub fn aggregate_solve_turn(
+pub fn aggregate_solve_street(
     range_state: tauri::State<Mutex<RangeManager>>,
     pool_state: tauri::State<Mutex<ThreadPool>>,
-    flop: Vec<u8>,
-    turn: u8,
+    board: Vec<u8>,
+    card: u8,
     starting_pot: i32,
     effective_stack: i32,
     bet_sizes: String,
@@ -147,17 +149,17 @@ pub fn aggregate_solve_turn(
     target_exploitability: f64,
     max_iterations: u32,
     enable_compression: bool,
-) -> AggregateTurnResult {
+) -> AggregateResult {
     let range = {
         let ranges = &range_state.lock().unwrap().0;
         [ranges[0].clone(), ranges[1].clone()]
     };
     let pool = pool_state.lock().unwrap();
-    solve_turn_report(
+    solve_street_report(
         range,
         &pool,
-        &flop,
-        turn,
+        &board,
+        card,
         starting_pot,
         effective_stack,
         &bet_sizes,
@@ -168,14 +170,16 @@ pub fn aggregate_solve_turn(
     )
 }
 
-/// Solve one turn card and summarize it. Separate from the Tauri command so
-/// it can be tested without Tauri state.
+/// Solve one next card on `board` and summarize it: `board` is the flop (the
+/// game starts on the turn `card`) or flop + turn (the game starts on the
+/// river `card`). Separate from the Tauri command so it can be tested without
+/// Tauri state.
 #[allow(clippy::too_many_arguments)]
-pub fn solve_turn_report(
+pub fn solve_street_report(
     range: [Range; 2],
     pool: &ThreadPool,
-    flop: &[u8],
-    turn: u8,
+    board: &[u8],
+    card: u8,
     starting_pot: i32,
     effective_stack: i32,
     bet_sizes: &str,
@@ -183,16 +187,20 @@ pub fn solve_turn_report(
     target_exploitability: f64,
     max_iterations: u32,
     enable_compression: bool,
-) -> AggregateTurnResult {
-    if flop.len() != 3 {
-        return error_result("Flop must have exactly 3 cards".to_string());
-    }
+) -> AggregateResult {
+    let (turn, river, initial_state) = match board.len() {
+        3 => (card, NOT_DEALT, BoardState::Turn),
+        4 => (board[3], card, BoardState::River),
+        _ => {
+            return error_result("Board must have 3 or 4 cards".to_string());
+        }
+    };
 
     let card_config = CardConfig {
         range,
-        flop: [flop[0], flop[1], flop[2]],
+        flop: [board[0], board[1], board[2]],
         turn,
-        river: NOT_DEALT,
+        river,
     };
 
     let sizes = match BetSizeOptions::try_from((bet_sizes, raise_sizes)) {
@@ -200,10 +208,10 @@ pub fn solve_turn_report(
         Err(e) => return error_result(format!("Invalid bet/raise size: {e}")),
     };
 
-    // One bet + one raise size for both players on turn and river. No
+    // One bet + one raise size for both players on every street. No
     // automatic all-in action, so each node holds just the configured sizes.
     let tree_config = TreeConfig {
-        initial_state: BoardState::Turn,
+        initial_state,
         starting_pot,
         effective_stack,
         rake_rate: 0.0,
@@ -267,7 +275,7 @@ pub fn solve_turn_report(
         (iteration, exploitability)
     });
 
-    // Turn-root equity / EV for both players.
+    // Street-root equity / EV for both players.
     game.back_to_root();
     game.cache_normalized_weights();
     let mut equity = [0.0; 2];
@@ -287,7 +295,7 @@ pub fn solve_turn_report(
         node_at(&mut game, &[check_index, bet_index]),
     ];
 
-    AggregateTurnResult {
+    AggregateResult {
         error: None,
         iterations,
         exploitability: round4(exploitability as f64),
@@ -303,7 +311,7 @@ mod tests {
     use super::*;
     use rayon::ThreadPoolBuilder;
 
-    fn serialize(result: &AggregateTurnResult) -> serde_json::Value {
+    fn serialize(result: &AggregateResult) -> serde_json::Value {
         serde_json::to_value(result).unwrap()
     }
 
@@ -315,7 +323,7 @@ mod tests {
         let turn = card_from_str("Qc").unwrap();
         let pool = ThreadPoolBuilder::new().build().unwrap();
 
-        let result = solve_turn_report(
+        let result = solve_street_report(
             [oop, ip],
             &pool,
             &flop,
@@ -357,6 +365,63 @@ mod tests {
         assert!(eq > 0.9 && eq < 1.1, "equities should sum to ~1, got {eq}");
     }
 
+    #[test]
+    fn river_report_frequencies_sum_to_one() {
+        let oop: Range = "TT+,AJs+,KQs,AQo+".parse().unwrap();
+        let ip: Range = "QQ-88,AQs-ATs,KJs+,QJs,JTs,AQo-AJo,KQo".parse().unwrap();
+        let flop = flop_from_str("Td9d6h").unwrap();
+        let board = [flop[0], flop[1], flop[2], card_from_str("Qc").unwrap()];
+        let river = card_from_str("2s").unwrap();
+        let pool = ThreadPoolBuilder::new().build().unwrap();
+
+        let result = solve_street_report(
+            [oop, ip],
+            &pool,
+            &board,
+            river,
+            100,
+            200,
+            "50%",
+            "3x",
+            1.0,
+            200,
+            false,
+        );
+        let json = serialize(&result);
+        assert!(json["error"].is_null(), "error: {}", json["error"]);
+
+        let nodes = json["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 4);
+        assert_eq!(nodes[0]["actions"][0], "Check:0");
+        assert_eq!(nodes[0]["actions"][1], "Bet:50");
+        for node in nodes {
+            let sum: f64 = node["freqs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f.as_f64().unwrap())
+                .sum();
+            assert!((sum - 1.0).abs() < 1e-3, "freqs sum {sum} in {node}");
+        }
+
+        // A river card already on the board is rejected.
+        let pool1 = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let dup = solve_street_report(
+            ["AA".parse().unwrap(), "KK".parse().unwrap()],
+            &pool1,
+            &board,
+            board[3],
+            100,
+            200,
+            "50%",
+            "3x",
+            1.0,
+            10,
+            false,
+        );
+        assert!(serialize(&dup)["error"].is_string());
+    }
+
     /// Timing check with wide, realistic ranges:
     /// `cargo test --release --manifest-path src-tauri/Cargo.toml timing -- --ignored --nocapture`
     #[test]
@@ -365,15 +430,26 @@ mod tests {
         let oop: Range = "22+,A2s+,K5s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,ATo+,KJo+,QJo"
             .parse()
             .unwrap();
-        let ip: Range = "QQ-22,AQs-A2s,K2s+,Q5s+,J7s+,T7s+,96s+,86s+,75s+,64s+,54s,AJo-A2o,K9o+,Q9o+,J9o+,T9o"
-            .parse()
-            .unwrap();
+        let ip: Range =
+            "QQ-22,AQs-A2s,K2s+,Q5s+,J7s+,T7s+,96s+,86s+,75s+,64s+,54s,AJo-A2o,K9o+,Q9o+,J9o+,T9o"
+                .parse()
+                .unwrap();
         let flop = flop_from_str("Td9d6h").unwrap();
         let turn = card_from_str("Qc").unwrap();
         let pool = ThreadPoolBuilder::new().build().unwrap();
         let start = std::time::Instant::now();
-        let result = solve_turn_report(
-            [oop, ip], &pool, &flop, turn, 60, 200, "50%", "3x", 0.5, 300, false,
+        let result = solve_street_report(
+            [oop, ip],
+            &pool,
+            &flop,
+            turn,
+            60,
+            200,
+            "50%",
+            "3x",
+            0.5,
+            300,
+            false,
         );
         let json = serialize(&result);
         println!(
@@ -393,7 +469,7 @@ mod tests {
         let ip: Range = "KK".parse().unwrap();
         let flop = flop_from_str("Td9d6h").unwrap();
         let pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let result = solve_turn_report(
+        let result = solve_street_report(
             [oop, ip],
             &pool,
             &flop,

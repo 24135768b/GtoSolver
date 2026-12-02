@@ -1,25 +1,26 @@
 <template>
   <div class="max-w-[64rem]">
     <div class="text-gray-700">
-      Solves one turn game per turn card, starting from the turn with the OOP
-      and IP ranges from the range editors. The bet and raise sizes apply to
-      both players on the turn and river.
+      Solves one {{ cardName }} game per {{ cardName }} card, starting from the
+      {{ cardName }} with the OOP and IP ranges from the range editors. The bet
+      and raise sizes apply to both players
+      {{ street === "turn" ? "on the turn and river" : "on the river" }}.
     </div>
 
     <!-- Inputs -->
     <div class="flex flex-wrap mt-4 gap-x-8 gap-y-3 items-end">
       <label class="flex flex-col">
-        <span class="text-sm">Flop</span>
+        <span class="text-sm">{{ boardLabel }}</span>
         <input
-          v-model="flopText"
+          v-model="boardText"
           type="text"
-          placeholder="e.g. Td9d6h"
+          :placeholder="boardPlaceholder"
           :class="
             'w-32 px-2 py-1 rounded-lg text-sm ' +
-            (flopText && flopCards === null ? 'input-error' : '')
+            (boardText && boardCards === null ? 'input-error' : '')
           "
           :disabled="isRunning"
-          @input="isFlopEdited = true"
+          @input="isBoardEdited = true"
         />
       </label>
 
@@ -106,7 +107,7 @@
       </label>
 
       <label>
-        Max iterations per turn:
+        Max iterations per {{ cardName }}:
         <input
           v-model.number="maxIterations"
           type="number"
@@ -180,7 +181,7 @@
             v-model="sortKey"
             class="w-44 px-1 py-0.5 border-gray-600 bg-gray-200 rounded-lg shadow cursor-pointer bg-right"
           >
-            <option value="card">Turn card</option>
+            <option value="card">{{ cardTitle }} card</option>
             <option value="eq">OOP equity</option>
             <option
               v-for="(action, i) in columnActions"
@@ -200,7 +201,7 @@
       <table class="mt-3 w-full text-sm text-center align-middle shadow">
         <thead class="bg-gray-100">
           <tr class="h-8">
-            <th class="w-16">Turn</th>
+            <th class="w-16">{{ cardTitle }}</th>
             <th class="w-48">Strategy</th>
             <th v-for="action in columnActions" :key="action.label">
               <span
@@ -285,22 +286,34 @@ import {
   convertBetString,
   actionColor,
 } from "../utils";
-import { AggregateTurnResult } from "../result-types";
+import { AggregateResult } from "../result-types";
 import * as invokes from "../invokes";
 
 import { save } from "@tauri-apps/api/dialog";
 import { writeTextFile } from "@tauri-apps/api/fs";
 
-type Row = { card: number; result: AggregateTurnResult };
+type Row = { card: number; result: AggregateResult };
 type ColumnAction = { label: string; display: string; color: string };
+
+const props = defineProps<{ street: "turn" | "river" }>();
 
 const store = useStore();
 const config = useConfigStore();
 
+/* Street-specific wording */
+
+// The turn report starts from a flop; the river report from flop + turn.
+const numBoardCards = props.street === "turn" ? 3 : 4;
+const cardName = props.street;
+const cardTitle = props.street === "turn" ? "Turn" : "River";
+const boardLabel = props.street === "turn" ? "Flop" : "Flop + turn";
+const boardPlaceholder =
+  props.street === "turn" ? "e.g. Td9d6h" : "e.g. Td9d6hQc";
+
 /* Inputs */
 
-const flopText = ref("");
-const isFlopEdited = ref(false);
+const boardText = ref("");
+const isBoardEdited = ref(false);
 const startingPot = ref(config.startingPot);
 const effectiveStack = ref(config.effectiveStack);
 const betText = ref("50");
@@ -309,38 +322,39 @@ const targetExploitability = ref(0.5);
 const maxIterations = ref(300);
 const enableCompression = ref(false);
 
-const boardToText = (board: number[]) =>
-  board
-    .slice(0, 3)
-    .map((card) => ranks[card >>> 2] + suitLetters[card & 3])
-    .join("");
+const cardString = (card: number) => ranks[card >>> 2] + suitLetters[card & 3];
 
-// Follow the Board page until the user types their own flop.
+const boardToText = (board: number[]) =>
+  board.slice(0, numBoardCards).map(cardString).join("");
+
+// Follow the Board page until the user types their own board.
 watch(
-  () => config.board.slice(0, 3).join(","),
+  () => config.board.slice(0, numBoardCards).join(","),
   () => {
-    if (!isFlopEdited.value && config.board.length >= 3) {
-      flopText.value = boardToText(config.board);
+    if (!isBoardEdited.value && config.board.length >= numBoardCards) {
+      boardText.value = boardToText(config.board);
     }
   },
   { immediate: true }
 );
 
 const loadFromSolverSettings = () => {
-  if (config.board.length >= 3) {
-    flopText.value = boardToText(config.board);
-    isFlopEdited.value = false;
+  if (config.board.length >= numBoardCards) {
+    boardText.value = boardToText(config.board);
+    isBoardEdited.value = false;
   }
   startingPot.value = config.startingPot;
   effectiveStack.value = config.effectiveStack;
 };
 
-const flopCards = computed((): number[] | null => {
-  const text = flopText.value.replace(/[\s,]/g, "");
-  if (text.length !== 6) return null;
-  const cards = [0, 2, 4].map((i) => parseCardString(text.slice(i, i + 2)));
+const boardCards = computed((): number[] | null => {
+  const text = boardText.value.replace(/[\s,]/g, "");
+  if (text.length !== numBoardCards * 2) return null;
+  const cards = Array.from({ length: numBoardCards }, (_, i) =>
+    parseCardString(text.slice(2 * i, 2 * i + 2))
+  );
   if (cards.some((c) => c === null)) return null;
-  if (new Set(cards).size !== 3) return null;
+  if (new Set(cards).size !== numBoardCards) return null;
   return cards as number[];
 });
 
@@ -363,10 +377,11 @@ const isPositiveInt = (v: number) => Number.isInteger(v) && v > 0;
 const isNonNegativeInt = (v: number) => Number.isInteger(v) && v >= 0;
 
 const inputError = computed(() => {
-  if (flopCards.value === null) {
-    return flopText.value
-      ? "Flop must be 3 distinct cards, e.g. Td9d6h"
-      : "Enter a flop";
+  if (boardCards.value === null) {
+    if (!boardText.value) {
+      return props.street === "turn" ? "Enter a flop" : "Enter a flop and turn";
+    }
+    return `${boardLabel} must be ${numBoardCards} distinct cards, ${boardPlaceholder}`;
   }
   if (!isPositiveInt(startingPot.value)) return "Invalid starting pot";
   if (!isPositiveInt(effectiveStack.value)) return "Invalid effective stack";
@@ -386,10 +401,11 @@ const isStopping = ref(false);
 const statusText = ref("");
 const rows = ref<Row[]>([]);
 const reportPot = ref(0);
+const reportBoard = ref<number[]>([]);
 
 const run = async () => {
-  const flop = flopCards.value;
-  if (!flop || inputError.value) return;
+  const board = boardCards.value;
+  if (!board || inputError.value) return;
 
   const [oopCombos, ipCombos] = await Promise.all([
     invokes.rangeNumCombos(0),
@@ -400,28 +416,28 @@ const run = async () => {
     return;
   }
 
-  // Turn cards from A down to 2, spades first, skipping the flop.
-  const turns: number[] = [];
+  // Cards from A down to 2, spades first, skipping the board.
+  const cards: number[] = [];
   for (let card = 51; card >= 0; --card) {
-    if (!flop.includes(card)) turns.push(card);
+    if (!board.includes(card)) cards.push(card);
   }
 
   isRunning.value = true;
   isStopping.value = false;
   rows.value = [];
   reportPot.value = startingPot.value;
+  reportBoard.value = board;
   const start = performance.now();
 
-  for (let i = 0; i < turns.length; ++i) {
+  for (let i = 0; i < cards.length; ++i) {
     if (isStopping.value) break;
-    const { rank, suit } = cardText(turns[i]);
-    statusText.value = `Solving turn ${rank}${suit} (${i + 1}/${
-      turns.length
+    statusText.value = `Solving ${cardName} ${cardString(cards[i])} (${i + 1}/${
+      cards.length
     })...`;
 
-    const result = await invokes.aggregateSolveTurn(
-      flop,
-      turns[i],
+    const result = await invokes.aggregateSolveStreet(
+      board,
+      cards[i],
       startingPot.value,
       effectiveStack.value,
       betCheck.value.value,
@@ -430,7 +446,7 @@ const run = async () => {
       maxIterations.value,
       enableCompression.value
     );
-    rows.value.push({ card: turns[i], result });
+    rows.value.push({ card: cards[i], result });
 
     // The same settings fail the same way on every card, so stop early.
     if (result.error && i === 0) break;
@@ -441,10 +457,10 @@ const run = async () => {
   if (rows.value.length === 1 && rows.value[0].result.error) {
     statusText.value = `Error: ${rows.value[0].result.error}`;
     rows.value = [];
-  } else if (done < turns.length) {
-    statusText.value = `Stopped after ${done}/${turns.length} turns (${seconds}s).`;
+  } else if (done < cards.length) {
+    statusText.value = `Stopped after ${done}/${cards.length} ${cardName} cards (${seconds}s).`;
   } else {
-    statusText.value = `Done: ${done} turns in ${seconds}s.`;
+    statusText.value = `Done: ${done} ${cardName} cards in ${seconds}s.`;
   }
   isRunning.value = false;
   isStopping.value = false;
@@ -467,8 +483,8 @@ const actionDisplay = (label: string) => {
   return amount === "0" ? displayName : `${displayName} ${amount}`;
 };
 
-// Columns come from the first turn where this decision exists; the action
-// set is the same on every turn because pot and stack do not change.
+// Columns come from the first card where this decision exists; the action
+// set is the same on every card because pot and stack do not change.
 const columnActions = computed((): ColumnAction[] => {
   for (const row of rows.value) {
     const node = row.result.nodes?.[nodeIndex.value];
@@ -496,7 +512,7 @@ const rowFreqs = (row: Row): number[] | null => {
 
 const okRows = computed(() => rows.value.filter((r) => !r.result.error));
 
-// Every turn card is weighted equally.
+// Every card is weighted equally.
 const average = computed(() => {
   const withNode = okRows.value.filter((r) => rowFreqs(r) !== null);
   if (withNode.length === 0) return null;
@@ -530,7 +546,7 @@ watch(columnActions, () => {
 
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
-const exploitPercent = (result: AggregateTurnResult) =>
+const exploitPercent = (result: AggregateResult) =>
   `${((result.exploitability / reportPot.value) * 100).toFixed(2)}%`;
 
 const barImage = (freqs: number[]) => {
@@ -544,11 +560,9 @@ const barImage = (freqs: number[]) => {
   return ret + ")";
 };
 
-const cardString = (card: number) => ranks[card >>> 2] + suitLetters[card & 3];
-
 const exportCsv = async () => {
   const header = [
-    "Turn",
+    cardTitle,
     ...columnActions.value.map((a) => `${a.display} %`),
     "OOP Equity",
     "OOP EV",
@@ -576,10 +590,10 @@ const exportCsv = async () => {
     );
   }
 
-  const flop = flopCards.value ? flopCards.value.map(cardString).join("") : "";
+  const board = reportBoard.value.map(cardString).join("");
   const node = nodeLabels[nodeIndex.value].replace(/[^A-Za-z]+/g, "-");
   const filePath = await save({
-    defaultPath: `turn-report-${flop}-${node}.csv`,
+    defaultPath: `${cardName}-report-${board}-${node}.csv`,
     filters: [{ name: "CSV Files", extensions: ["csv"] }],
   });
   if (filePath) {

@@ -71,7 +71,7 @@ fn main() {
             game_possible_cards,
             game_get_results,
             game_get_chance_reports,
-            aggregate_solve_turn
+            aggregate_solve_street
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -117,7 +117,7 @@ export type HoverContent = {
 
 export type TableMode = "basics" | "graphs" | "chance";
 
-/* Turn aggregate report */
+/* Turn / river aggregate reports */
 
 export type AggregateNode = {
   /** Action labels as "Name:amount", e.g. "Check:0", "Bet:50". */
@@ -126,7 +126,7 @@ export type AggregateNode = {
   combos: number;
 };
 
-export type AggregateTurnResult = {
+export type AggregateResult = {
   error: string | null;
   iterations: number;
   exploitability: number;

@@ -46,7 +46,10 @@
           <RunSolver />
         </div>
         <div v-show="store.sideView === 'turn-report'">
-          <TurnReport />
+          <StreetReport street="turn" />
+        </div>
+        <div v-show="store.sideView === 'river-report'">
+          <StreetReport street="river" />
         </div>
         <div v-if="store.sideView === 'about'">
           <AboutPage />
@@ -75,7 +78,7 @@ import BoardSelector from "./BoardSelector.vue";
 import TreeConfig from "./TreeConfig.vue";
 import BunchingEffect from "./BunchingEffect.vue";
 import RunSolver from "./RunSolver.vue";
-import TurnReport from "./TurnReport.vue";
+import StreetReport from "./StreetReport.vue";
 import AboutPage from "./AboutPage.vue";
 import ResultViewer from "./ResultViewer.vue";
 

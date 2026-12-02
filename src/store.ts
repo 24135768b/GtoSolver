@@ -12,6 +12,7 @@ export type SideView =
   | "bunching"
   | "run-solver"
   | "turn-report"
+  | "river-report"
   | "about";
 
 export const saveConfigTmp = () => {
@@ -96,6 +97,7 @@ export const useStore = defineStore("app", {
       bunching: ["Bunching Effect"],
       "run-solver": ["Run Solver"],
       "turn-report": ["Turn Aggregate Report"],
+      "river-report": ["River Aggregate Report"],
     },
     ranges: Array.from({ length: 6 }, () =>
       Array.from({ length: 13 * 13 }, () => 0)

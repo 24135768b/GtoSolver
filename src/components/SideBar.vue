@@ -61,6 +61,13 @@
       Turn Report
     </button>
 
+    <button
+      :class="itemStyle('river-report')"
+      @click="store.sideView = 'river-report'"
+    >
+      River Report
+    </button>
+
     <button :class="itemStyle('about')" @click="store.sideView = 'about'">
       About
     </button>
