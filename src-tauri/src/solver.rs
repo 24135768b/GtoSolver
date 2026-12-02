@@ -269,7 +269,7 @@ pub fn game_total_bet_amount(
     ret
 }
 
-fn actions(game: &PostFlopGame) -> Vec<String> {
+pub(crate) fn actions(game: &PostFlopGame) -> Vec<String> {
     if game.is_terminal_node() {
         vec!["terminal".to_string()]
     } else if game.is_chance_node() {

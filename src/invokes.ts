@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api";
-import { Results, ChanceReports } from "./result-types";
+import { Results, ChanceReports, AggregateTurnResult } from "./result-types";
 
 export const osName = async (): Promise<"windows" | "macos" | "linux"> => {
   return await invoke("os_name");
@@ -347,4 +347,30 @@ export const gameGetChanceReports = async (
     eqr: reports.eqr,
     strategy: reports.strategy,
   };
+};
+
+/* Turn aggregate report */
+
+export const aggregateSolveTurn = async (
+  flop: number[],
+  turn: number,
+  startingPot: number,
+  effectiveStack: number,
+  betSizes: string,
+  raiseSizes: string,
+  targetExploitability: number,
+  maxIterations: number,
+  enableCompression: boolean
+): Promise<AggregateTurnResult> => {
+  return await invoke("aggregate_solve_turn", {
+    flop,
+    turn,
+    startingPot,
+    effectiveStack,
+    betSizes,
+    raiseSizes,
+    targetExploitability,
+    maxIterations,
+    enableCompression,
+  });
 };

@@ -116,3 +116,23 @@ export type HoverContent = {
 };
 
 export type TableMode = "basics" | "graphs" | "chance";
+
+/* Turn aggregate report */
+
+export type AggregateNode = {
+  /** Action labels as "Name:amount", e.g. "Check:0", "Bet:50". */
+  actions: string[];
+  freqs: number[];
+  combos: number;
+};
+
+export type AggregateTurnResult = {
+  error: string | null;
+  iterations: number;
+  exploitability: number;
+  equity: number[];
+  ev: number[];
+  combos: number[];
+  /** OOP first action, IP vs check, IP vs bet, OOP vs check-bet. */
+  nodes: AggregateNode[];
+};

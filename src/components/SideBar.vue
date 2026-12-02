@@ -54,6 +54,13 @@
       Run Solver
     </button>
 
+    <button
+      :class="itemStyle('turn-report')"
+      @click="store.sideView = 'turn-report'"
+    >
+      Turn Report
+    </button>
+
     <button :class="itemStyle('about')" @click="store.sideView = 'about'">
       About
     </button>

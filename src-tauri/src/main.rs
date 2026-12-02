@@ -3,10 +3,12 @@
     windows_subsystem = "windows"
 )]
 
+mod aggregate;
 mod bunching;
 mod range;
 mod solver;
 mod tree;
+use crate::aggregate::*;
 use crate::bunching::*;
 use crate::range::*;
 use crate::solver::*;
@@ -68,7 +70,8 @@ fn main() {
             game_actions_after,
             game_possible_cards,
             game_get_results,
-            game_get_chance_reports
+            game_get_chance_reports,
+            aggregate_solve_turn
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -185,3 +185,26 @@ range weight multiplies the two. See the memory note `gto-nexus-preflop-ranges`.
 
 More ideas to build next: better save/load, a trainer mode, nicer result
 visualizations, batch/scripted solves, restyle toward the GTO Nexus look.
+
+## 8. Feature: Turn aggregate report (sidebar → "Turn Report")
+
+For a flop, the OOP/IP ranges from the range editors, and one bet + one raise
+size, solves a separate turn game for every turn card and tabulates the
+strategy frequencies per turn.
+
+- **Backend**: `src-tauri/src/aggregate.rs` — `aggregate_solve_turn` solves one
+  turn card in its **own** `PostFlopGame` (the main solve in Tauri state is never
+  touched), using `BoardState::Turn` with the given sizes for both players on
+  turn and river (no auto all-in). It returns turn-root equity/EV and the
+  strategy summary at four fixed decisions: OOP first action, IP vs check,
+  IP vs bet, OOP vs check → IP bet. Frequencies are hand strategies weighted by
+  normalized reach (same weighting as the per-card chance reports). The core is
+  `solve_turn_report()` so it is unit-testable without Tauri; run
+  `cargo test --release --manifest-path src-tauri/Cargo.toml aggregate`.
+- **UI**: `src/components/TurnReport.vue` — inputs (flop follows the Board page
+  until edited), a per-card loop calling the command (progress + Stop between
+  cards), a decision selector, sorting, an equal-weight Average row, and CSV
+  export. Action colors come from `actionColor()` in `src/utils.ts`, shared with
+  the result page.
+- Speed: ~0.2 s per turn for wide ranges with one size each at 0.5% target, so
+  a full 49-card report takes ~10 s.

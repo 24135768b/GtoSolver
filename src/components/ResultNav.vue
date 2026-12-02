@@ -242,7 +242,7 @@
 <script setup lang="ts">
 import { computed, nextTick, toRefs, ref, watch } from "vue";
 import { useSavedConfigStore } from "../store";
-import { cardText, average, colorString } from "../utils";
+import { cardText, average, actionColor } from "../utils";
 import * as invokes from "../invokes";
 
 import {
@@ -262,55 +262,6 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
 } from "@heroicons/vue/20/solid";
-
-const foldColor = { red: 0x3b, green: 0x82, blue: 0xf6 }; // blue-500
-const checkColor = { red: 0x22, green: 0xc5, blue: 0x5e }; // green-500
-const callColor = { red: 0x22, green: 0xc5, blue: 0x5e }; // green-500
-const betColorGradient = [
-  { red: 0xf5, green: 0x9e, blue: 0x0b }, // amber-500
-  { red: 0xf9, green: 0x73, blue: 0x16 }, // orange-500
-  { red: 0xef, green: 0x44, blue: 0x44 }, // red-500
-  { red: 0xec, green: 0x48, blue: 0x99 }, // pink-500
-  { red: 0xd9, green: 0x46, blue: 0xef }, // fuchsia-500
-  { red: 0xa8, green: 0x55, blue: 0xf7 }, // purple-500
-  { red: 0x8b, green: 0x5c, blue: 0xf6 }, // violet-500
-];
-
-const actionColor = (
-  name: string,
-  index: number,
-  numActions: number,
-  numBetActions: number
-) => {
-  if (name === "Fold") return colorString(foldColor);
-  if (name === "Check") return colorString(checkColor);
-  if (name === "Call") return colorString(callColor);
-
-  if (numBetActions === 1) return colorString(betColorGradient[0]);
-  if (index === numActions - 1) {
-    const denom = numBetActions === 2 ? 2 : 1;
-    return colorString(betColorGradient[(betColorGradient.length - 1) / denom]);
-  }
-
-  const betIndex = index - (numActions - numBetActions);
-  const colorRate = betIndex / (numBetActions - 1);
-
-  const gradientRate = colorRate * (betColorGradient.length - 1);
-  const gradientIndex = Math.floor(gradientRate);
-  const r = gradientRate - gradientIndex;
-
-  const color1 = betColorGradient[gradientIndex];
-  const color2 = betColorGradient[gradientIndex + 1];
-
-  const retColor = { red: 0, green: 0, blue: 0 };
-  for (const primary of ["red", "green", "blue"] as const) {
-    const primary1 = color1[primary];
-    const primary2 = color2[primary];
-    retColor[primary] = Math.round(primary1 * (1 - r) + primary2 * r);
-  }
-
-  return colorString(retColor);
-};
 
 const props = defineProps<{
   isHandlerUpdated: boolean;
