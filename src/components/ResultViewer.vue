@@ -138,6 +138,7 @@
 import { computed, ref } from "vue";
 import { useStore } from "../store";
 import * as invokes from "../invokes";
+import { ranks, suitLetters } from "../utils";
 
 import {
   Results,
@@ -245,8 +246,47 @@ const updateDisplayOptions = (options: DisplayOptions) => {
   displayOptions.value = options;
 };
 
+// Format a per-combo weight (0..1) with at most four decimals, trimming
+// trailing zeros so "0.8530" becomes "0.853" and "0.5000" becomes "0.5".
+const formatWeight = (weight: number) => {
+  return weight.toFixed(4).replace(/\.?0+$/, "");
+};
+
+// A card pair is packed as `card1 | (card2 << 8)`; each card is `rank << 2 | suit`.
+const comboText = (pair: number) => {
+  const cardStr = (card: number) => ranks[card >>> 2] + suitLetters[card & 3];
+  return cardStr(pair >>> 8) + cardStr(pair & 0xff);
+};
+
+// Build a weighted range string for the currently displayed player at the
+// selected spot, using each combo's reach weight at this node. The format
+// (e.g. "AhKs,QdQc:0.5") is accepted by the range editor's text box.
+const buildRangeText = (): string | null => {
+  const res = results.value;
+  if (!res || res.isEmpty) return null;
+
+  const playerIndex = displayPlayerBasics.value === "oop" ? 0 : 1;
+  const combos = cards.value[playerIndex];
+  const weights = res.weights[playerIndex];
+  if (!combos || !weights) return null;
+
+  const entries: string[] = [];
+  for (let i = 0; i < combos.length; ++i) {
+    const weight = weights[i];
+    if (!(weight > 0)) continue;
+    const combo = comboText(combos[i]);
+    entries.push(weight >= 0.9995 ? combo : `${combo}:${formatWeight(weight)}`);
+  }
+
+  return entries.length > 0 ? entries.join(",") : null;
+};
+
 const copyRangeTextToClipboard = async () => {
-  const text = "Hello World";
+  const text = buildRangeText();
+  if (text === null) {
+    copySuccess.value = -1;
+    return;
+  }
   navigator.clipboard
     .writeText(text)
     .then(() => (copySuccess.value = 1))

@@ -153,9 +153,11 @@
         </select>
       </div>
 
-      <!--
-      <div class="flex items-center px-4 gap-4">
-        <Tippy content="Copy range text to clipboard">
+      <div
+        v-if="['basics', 'graphs'].includes(displayMode)"
+        class="flex items-center h-full pl-2"
+      >
+        <Tippy content="Copy postflop range to clipboard">
           <button
             :class="
               'flex w-8 h-8 items-center justify-center rounded-lg shadow transition-colors border ' +
@@ -178,16 +180,7 @@
             />
           </button>
         </Tippy>
-
-        <Tippy content="Open solver integration menu; not yet implemented">
-          <button
-            class="flex w-8 h-8 items-center justify-center border border-gray-600 bg-gray-200 rounded-lg shadow transition-colors active:bg-gray-300"
-          >
-            <ComputerDesktopIcon class="w-5 h-5" />
-          </button>
-        </Tippy>
       </div>
-      -->
     </div>
   </div>
 </template>
@@ -197,12 +190,11 @@ import { reactive, ref, toRefs, watch } from "vue";
 import { capitalize } from "../utils";
 import * as Types from "../result-types";
 
-// import { Tippy } from "vue-tippy";
-// import { ComputerDesktopIcon } from "@heroicons/vue/24/solid";
-// import {
-//   ClipboardDocumentIcon,
-//   ClipboardDocumentCheckIcon,
-// } from "@heroicons/vue/24/outline";
+import { Tippy } from "vue-tippy";
+import {
+  ClipboardDocumentIcon,
+  ClipboardDocumentCheckIcon,
+} from "@heroicons/vue/24/outline";
 
 const props = defineProps<{
   displayMode: Types.DisplayMode;
@@ -215,8 +207,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: "update:display-mode", displayMode: Types.DisplayMode): void;
   (event: "update:display-options", displayOptions: Types.DisplayOptions): void;
-  // (event: "copy-to-clipboard"): void;
-  // (event: "reset-copy-success"): void;
+  (event: "copy-to-clipboard"): void;
+  (event: "reset-copy-success"): void;
 }>();
 
 const { chanceMode } = toRefs(props);
@@ -292,11 +284,11 @@ const updateDisplayOptions = () => {
   emit("update:display-options", options);
 };
 
-// const copyToClipboard = () => {
-//   emit("copy-to-clipboard");
-// };
+const copyToClipboard = () => {
+  emit("copy-to-clipboard");
+};
 
-// const onCopyTooltipLeave = () => {
-//   emit("reset-copy-success");
-// };
+const onCopyTooltipLeave = () => {
+  emit("reset-copy-success");
+};
 </script>
