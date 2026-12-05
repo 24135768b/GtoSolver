@@ -567,7 +567,9 @@ const lockedSolveText = computed(() => {
 });
 
 const iterationText = computed(() => {
-  if (currentIteration.value === -1) {
+  if (store.isSolverError && currentIteration.value < 0) {
+    return ""; // the error describes the setup step that failed
+  } else if (currentIteration.value === -1) {
     return "Allocating memory...";
   } else if (currentIteration.value === -2) {
     return "Collecting bunching data...";
@@ -862,7 +864,9 @@ const runLockedSolve = async (returnPath: number[]) => {
   const isBunchingReady =
     store.isBunchingEnabled && store.bunchingFlop.length > 0;
   if (bunching && !isBunchingReady) {
-    refuse("Bunching settings changed since the last solve.");
+    refuse(
+      "The last solve used bunching, but it is now off or has no data. Turn it back on, or run a normal solve first."
+    );
     return;
   }
   if (bunching && solvedSpot.bunchingId !== store.bunchingId) {

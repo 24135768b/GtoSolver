@@ -335,6 +335,9 @@ export const useNodeLockStore = defineStore("nodeLock", {
      * belong to (bunching alone does not count). */
     onTreeBuilt(spot: SpotSnapshot) {
       this.builtSpot = spot;
+      // an older notice (a refusal, or locks cleared by an earlier build) no
+      // longer describes the state
+      this.message = "";
       this.isLockedSolve = false;
       this.appliedKeys = [];
       this.modifiedKeys = [];
@@ -431,7 +434,9 @@ export const useNodeLockStore = defineStore("nodeLock", {
           bunchingFlop.length >= 3 &&
           flop.every((card, i) => card === bunchingFlop[i]);
         if (!matches) {
-          return refuse("Bunching settings changed since the last solve.");
+          return refuse(
+            "The last solve used bunching, but it is now off or has no data. Turn it back on, or run a normal solve first."
+          );
         }
         // the same flop, but recomputed since (e.g. other fold ranges)
         if (spot.bunchingId === null || spot.bunchingId !== store.bunchingId) {
