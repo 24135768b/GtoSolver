@@ -181,19 +181,43 @@
           </button>
         </Tippy>
       </div>
+
+      <div class="flex items-center h-full pl-2">
+        <Tippy content="Node locks">
+          <button
+            :class="
+              'relative flex w-8 h-8 items-center justify-center rounded-lg shadow transition-colors border ' +
+              (isLockPanelShown
+                ? 'border-amber-600 bg-amber-100'
+                : 'border-gray-600 bg-gray-200')
+            "
+            @click="toggleLockPanel"
+          >
+            <LockClosedIcon class="w-5 h-5" />
+            <span
+              v-if="nodeLock.locks.length > 0"
+              class="flex absolute -top-1.5 -right-1.5 min-w-[1rem] h-4 px-1 items-center justify-center rounded-full bg-amber-500 text-white text-[0.625rem] font-semibold"
+            >
+              {{ nodeLock.locks.length }}
+            </span>
+          </button>
+        </Tippy>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, toRefs, watch } from "vue";
+import { computed, reactive, ref, toRefs, watch } from "vue";
 import { capitalize } from "../utils";
+import { useNodeLockStore } from "../node-lock";
 import * as Types from "../result-types";
 
 import { Tippy } from "vue-tippy";
 import {
   ClipboardDocumentIcon,
   ClipboardDocumentCheckIcon,
+  LockClosedIcon,
 } from "@heroicons/vue/24/outline";
 
 const props = defineProps<{
@@ -202,6 +226,7 @@ const props = defineProps<{
   autoPlayerBasics: "oop" | "ip";
   autoPlayerChance: "oop" | "ip";
   copySuccess: number;
+  isLockPanelOpen: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -209,7 +234,10 @@ const emit = defineEmits<{
   (event: "update:display-options", displayOptions: Types.DisplayOptions): void;
   (event: "copy-to-clipboard"): void;
   (event: "reset-copy-success"): void;
+  (event: "update:is-lock-panel-open", value: boolean): void;
 }>();
+
+const nodeLock = useNodeLockStore();
 
 const { chanceMode } = toRefs(props);
 let displayModeOld = "basics" as Types.DisplayMode;
@@ -290,5 +318,19 @@ const copyToClipboard = () => {
 
 const onCopyTooltipLeave = () => {
   emit("reset-copy-success");
+};
+
+// the lock panel is shown in basics mode only
+const isLockPanelShown = computed(
+  () => props.isLockPanelOpen && props.displayMode === "basics"
+);
+
+const toggleLockPanel = () => {
+  if (props.displayMode !== "basics") {
+    updateDisplayMode("basics");
+    emit("update:is-lock-panel-open", true);
+  } else {
+    emit("update:is-lock-panel-open", !props.isLockPanelOpen);
+  }
 };
 </script>

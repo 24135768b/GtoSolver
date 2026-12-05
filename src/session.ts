@@ -4,6 +4,7 @@
 
 import { watch } from "vue";
 import { useConfigStore, useStore } from "./store";
+import { loadNodeLockState, startNodeLockPersistence } from "./node-lock";
 import * as invokes from "./invokes";
 
 const STORAGE_KEY = "session-v1";
@@ -78,6 +79,9 @@ export const initSession = async () => {
   const store = useStore();
   const config = useConfigStore();
 
+  // node locks need no backend; load them first so nothing can save over them
+  loadNodeLockState();
+
   const data = readSession();
   if (data) {
     try {
@@ -105,4 +109,6 @@ export const initSession = async () => {
     clearTimeout(timer);
     save().catch(() => undefined);
   });
+
+  startNodeLockPersistence();
 };

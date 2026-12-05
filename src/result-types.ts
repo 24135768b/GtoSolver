@@ -136,3 +136,35 @@ export type AggregateResult = {
   /** OOP first action, IP vs check, IP vs bet, OOP vs check-bet. */
   nodes: AggregateNode[];
 };
+
+/* Node locking (flop only) */
+
+/** A hand class (13x13 grid cell) locked to a mix. `cell` is 0..168, equal to
+ * `row * 13 + col` from `cardPairCellIndex`. `mix[a]` is the frequency of
+ * action `a` in engine order, in [0, 1], summing to 1. */
+export type NodeLockClassMix = { cell: number; mix: number[] };
+
+/** One combo frozen at a mix. `pair` is packed `card1 | (card2 << 8)` with
+ * card1 < card2, as returned by `gamePrivateCards`. */
+export type NodeLockComboMix = { pair: number; mix: number[] };
+
+/** What `game_apply_node_locks` needs for one locked flop node. */
+export type NodeLockInput = {
+  /** Action indices from the flop root (no chance cards). */
+  history: number[];
+  /** Acting player at the node: 0 = OOP, 1 = IP. */
+  player: number;
+  /** Engine action labels at the node, e.g. "Check:0", "Bet:50", "Allin:200"
+   * (the strings from `gameActionsAfter`, i.e. `${name}:${amount}`). */
+  actions: string[];
+  /** Explicitly locked hand classes. These win over `frozen`. */
+  classes: NodeLockClassMix[];
+  /** Combos frozen at their shown mix ("all hands" mode); empty otherwise. */
+  frozen: NodeLockComboMix[];
+};
+
+/** Root EV (chips) and equity (0..1) of a solved game, for [OOP, IP]. */
+export type RootSummary = {
+  ev: number[];
+  equity: number[];
+};

@@ -59,7 +59,9 @@ distribute builds, you must offer the source under the same license.
 | `src/store.ts` | Pinia store (shared UI state) |
 | `src/result-types.ts` | TS types mirroring Rust result structs |
 | `src/db.ts` | IndexedDB (Dexie) — saved configs/results |
-| `src-tauri/src/` | Rust backend: `main.rs`, `solver.rs`, `tree.rs`, `range.rs`, `bunching.rs` |
+| `src/session.ts` | Restores ranges, board and tree settings on restart (localStorage) |
+| `src/node-lock.ts` | Node-lock store and helpers (section 9) |
+| `src-tauri/src/` | Rust backend: `main.rs`, `solver.rs`, `tree.rs`, `range.rs`, `bunching.rs`, `aggregate.rs`, `node_lock.rs` |
 | `src-tauri/Cargo.toml` | Rust deps; engine pulled via `path = "../engine"` |
 | `src-tauri/tauri.conf.json` | App identity, window, allowlist, CSP |
 | `engine/` | Vendored `postflop-solver` crate (CFR solver) |
@@ -214,3 +216,67 @@ taken as the ranges entering that street.
 - Speed: ~0.2 s per turn for wide ranges with one size each at 0.5% target, so
   a full 49-card turn report takes ~10 s. River games are much smaller, so a
   48-card river report is faster.
+
+## 9. Feature: Flop node locking (results page → lock button)
+
+Fix the strategy of chosen hand classes at flop decision nodes, then re-solve
+so the rest of the tree adapts to it ("what if OOP never check-raises here?").
+
+**How it works for the user.** After a normal solve, the lock button above the
+results opens the lock panel. At a flop decision node (either player, before
+the turn), select hand classes on the grid by click or drag, set one % per
+action (prefilled with the current mix) and press "Lock selected". The mode
+switch picks **Selected hands only** (other hands stay free) or **All hands**
+(other combos that reach the node are frozen at the mix shown). "Re-solve with
+locks" rebuilds the game from the last normal solve, solves it with every lock
+applied, and returns to the node you were on. A before/after table compares
+root EV and equity of both players. Nav icons are amber for applied locks and
+gray for pending ones.
+
+**Rules (agreed design, keep them):**
+- Flop decision nodes only. Every combo of a hand class gets the same mix:
+  per-suit locks break the engine's suit isomorphism and the solve stalls.
+- A normal Run always solves without locks and becomes the baseline; the lock
+  list is kept. A Run always follows a fresh Build Tree, and `game_init`
+  rebuilds every node unlocked, so engine locks never leak into it.
+- Locks are cleared by the user, or automatically when a tree is built for a
+  different spot (board, tree settings or ranges; bunching alone does not
+  count). The Run Solver page says so when a build clears them.
+- Re-solve is refused if the ranges changed since the last normal solve, or
+  if the bunching data that solve used is gone or was recomputed (bunching data
+  does not survive a restart): run a normal solve first.
+- A lock edited, deleted or re-created after a locked solve shows as pending
+  (gray) until the next re-solve.
+- The lock list, the solved spot and the baseline persist in localStorage
+  (`node-locks-v1`), next to the session data (`session-v1`).
+
+Code map:
+- **State**: `src/node-lock.ts`. The Pinia store `nodeLock` holds the locks
+  (keyed by `history.join(",")`, `""` = flop root), the `solvedSpot` /
+  `builtSpot` snapshots (config + both ranges + bunching flag and
+  `bunchingId`), `baseline` / `lockedSummary` for the before/after table,
+  `appliedKeys` / `modifiedKeys` (read through `isKeyApplied`), and the
+  `resolveRequest` / `pendingNavPath` hand-offs. Helpers: `gameInitArgs` (the
+  one config → `gameInit` conversion), `spotKey` (board, tree and ranges, not
+  bunching), `classMixFromResults`, `frozenFromResults`, `normalizeMix`.
+  `store.bunchingId` (`src/store.ts`) identifies a finished bunching
+  precomputation; `BunchingEffect.vue` sets it and resets it with the data.
+- **Solve flow**: `RunSolver.vue`. `requestResolve()` switches to the Run
+  Solver page; a watcher calls `runLockedSolve()`, which closes the results,
+  rebuilds with `gameInit(...gameInitArgs(solvedSpot.config))` and runs the
+  shared `runSolver(locks)`: allocate → bunching → `gameApplyNodeLocks` →
+  solve loop → finalize → `gameRootSummary`.
+- **Backend**: `src-tauri/src/node_lock.rs`. `game_apply_node_locks` walks each
+  lock's history, checks the node and its action labels, expands class and
+  frozen mixes to per-hand strategies and calls the engine's
+  `lock_current_strategy`. It validates every precondition first, because an
+  engine panic aborts the app. `game_root_summary` returns root EV and equity.
+  Tests: `cargo test --manifest-path src-tauri/Cargo.toml node_lock`.
+- **UI**: `NodeLockPanel.vue` (editor, "Locks (n)" list, before/after,
+  Re-solve button), `ResultBasics.vue` (drag selection and cell outlines),
+  `ResultNav.vue` (lock icons, replay of `pendingNavPath`), `ResultViewer.vue`
+  (`lockable` check, panel toggle), `ResultMiddle.vue` (lock button).
+- **Engine notes**: `lock_current_strategy` takes an action-major strategy
+  (`[action * num_hands + hand]` in `private_cards(player)` order); a hand whose
+  values are all ≤ 0 stays unlocked. Best response respects locks, so
+  exploitability still converges toward 0 in the locked game.

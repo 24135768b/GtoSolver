@@ -114,9 +114,10 @@
         >
           Run Precomputation
         </button>
+        <!-- a running solve may still have to copy the data into the game -->
         <button
           class="button-base button-red"
-          :disabled="!hasBunchingRun"
+          :disabled="!hasBunchingRun || store.isSolverRunning"
           @click="clearPrecomputation"
         >
           Clear
@@ -292,6 +293,7 @@ const clearRange = async (player: number) => {
 
 const runPrecomputation = async () => {
   store.bunchingFlop = [];
+  store.bunchingId = null;
 
   const errorString = await invokes.bunchingInit(configStore.board);
   if (errorString) {
@@ -312,6 +314,7 @@ const clearPrecomputation = async () => {
   } else {
     await invokes.bunchingClear();
     store.bunchingFlop = [];
+    store.bunchingId = null;
     statusText.value = "No bunching data";
     hasBunchingRun.value = false;
     isBunchingPaused.value = false;
@@ -328,6 +331,7 @@ const resumePrecomputation = async () => {
     if (terminateFlag.value) {
       await invokes.bunchingClear();
       store.bunchingFlop = [];
+      store.bunchingId = null;
       statusText.value = "No bunching data";
       hasBunchingRun.value = false;
       break;
@@ -342,6 +346,8 @@ const resumePrecomputation = async () => {
 
     if (phase === 3 && percent === 100) {
       store.bunchingFlop = flopCopy.value;
+      // unique across restarts, unlike a counter
+      store.bunchingId = Date.now();
       statusText.value = "Bunching data ready!";
       break;
     }

@@ -141,7 +141,13 @@
     <div class="flex mt-4 gap-3 items-center">
       <button
         class="button-base button-blue"
-        :disabled="isRunning || inputError !== '' || store.isSolverRunning"
+        :disabled="
+          isRunning ||
+          inputError !== '' ||
+          store.isSolverRunning ||
+          store.isFinalizing ||
+          store.isReportRunning
+        "
         @click="run"
       >
         Run Report
@@ -156,8 +162,17 @@
       <span v-if="isRunning" class="spinner inline-block ml-2"></span>
       <span class="ml-2">{{ statusText }}</span>
     </div>
-    <div v-if="store.isSolverRunning && !isRunning" class="mt-2 text-gray-600">
+    <div
+      v-if="(store.isSolverRunning || store.isFinalizing) && !isRunning"
+      class="mt-2 text-gray-600"
+    >
       The main solver is running; wait for it to finish or pause it.
+    </div>
+    <div
+      v-else-if="store.isReportRunning && !isRunning"
+      class="mt-2 text-gray-600"
+    >
+      The {{ otherStreet }} report is running; wait for it to finish.
     </div>
 
     <!-- Report -->
@@ -309,6 +324,7 @@ const cardTitle = props.street === "turn" ? "Turn" : "River";
 const boardLabel = props.street === "turn" ? "Flop" : "Flop + turn";
 const boardPlaceholder =
   props.street === "turn" ? "e.g. Td9d6h" : "e.g. Td9d6hQc";
+const otherStreet = props.street === "turn" ? "river" : "turn";
 
 /* Inputs */
 
@@ -405,65 +421,84 @@ const reportBoard = ref<number[]>([]);
 
 const run = async () => {
   const board = boardCards.value;
-  if (!board || inputError.value) return;
+  if (!board || inputError.value || isRunning.value) return;
 
-  const [oopCombos, ipCombos] = await Promise.all([
-    invokes.rangeNumCombos(0),
-    invokes.rangeNumCombos(1),
-  ]);
-  if (oopCombos === 0 || ipCombos === 0) {
-    statusText.value = "Error: set both the OOP and IP ranges first.";
+  // Both use the thread pool, so never run next to the solver or each other.
+  if (store.isSolverRunning || store.isFinalizing) {
+    statusText.value =
+      "Error: the main solver is running; wait for it to finish or pause it.";
+    return;
+  }
+  if (store.isReportRunning) {
+    statusText.value = `Error: the ${otherStreet} report is running.`;
     return;
   }
 
-  // Cards from A down to 2, spades first, skipping the board.
-  const cards: number[] = [];
-  for (let card = 51; card >= 0; --card) {
-    if (!board.includes(card)) cards.push(card);
-  }
-
+  // Set for the whole run, early exits included.
+  store.isReportRunning = true;
   isRunning.value = true;
   isStopping.value = false;
-  rows.value = [];
-  reportPot.value = startingPot.value;
-  reportBoard.value = board;
-  const start = performance.now();
+  try {
+    const [oopCombos, ipCombos] = await Promise.all([
+      invokes.rangeNumCombos(0),
+      invokes.rangeNumCombos(1),
+    ]);
+    if (oopCombos === 0 || ipCombos === 0) {
+      statusText.value = "Error: set both the OOP and IP ranges first.";
+      return;
+    }
 
-  for (let i = 0; i < cards.length; ++i) {
-    if (isStopping.value) break;
-    statusText.value = `Solving ${cardName} ${cardString(cards[i])} (${i + 1}/${
-      cards.length
-    })...`;
+    // Cards from A down to 2, spades first, skipping the board.
+    const cards: number[] = [];
+    for (let card = 51; card >= 0; --card) {
+      if (!board.includes(card)) cards.push(card);
+    }
 
-    const result = await invokes.aggregateSolveStreet(
-      board,
-      cards[i],
-      startingPot.value,
-      effectiveStack.value,
-      betCheck.value.value,
-      raiseCheck.value.value,
-      targetExploitability.value,
-      maxIterations.value,
-      enableCompression.value
-    );
-    rows.value.push({ card: cards[i], result });
-
-    // The same settings fail the same way on every card, so stop early.
-    if (result.error && i === 0) break;
-  }
-
-  const seconds = ((performance.now() - start) / 1000).toFixed(1);
-  const done = rows.value.length;
-  if (rows.value.length === 1 && rows.value[0].result.error) {
-    statusText.value = `Error: ${rows.value[0].result.error}`;
     rows.value = [];
-  } else if (done < cards.length) {
-    statusText.value = `Stopped after ${done}/${cards.length} ${cardName} cards (${seconds}s).`;
-  } else {
-    statusText.value = `Done: ${done} ${cardName} cards in ${seconds}s.`;
+    reportPot.value = startingPot.value;
+    reportBoard.value = board;
+    const start = performance.now();
+
+    for (let i = 0; i < cards.length; ++i) {
+      if (isStopping.value) break;
+      statusText.value = `Solving ${cardName} ${cardString(cards[i])} (${
+        i + 1
+      }/${cards.length})...`;
+
+      const result = await invokes.aggregateSolveStreet(
+        board,
+        cards[i],
+        startingPot.value,
+        effectiveStack.value,
+        betCheck.value.value,
+        raiseCheck.value.value,
+        targetExploitability.value,
+        maxIterations.value,
+        enableCompression.value
+      );
+      rows.value.push({ card: cards[i], result });
+
+      // The same settings fail the same way on every card, so stop early.
+      if (result.error && i === 0) break;
+    }
+
+    const seconds = ((performance.now() - start) / 1000).toFixed(1);
+    const done = rows.value.length;
+    if (rows.value.length === 1 && rows.value[0].result.error) {
+      statusText.value = `Error: ${rows.value[0].result.error}`;
+      rows.value = [];
+    } else if (done < cards.length) {
+      statusText.value = `Stopped after ${done}/${cards.length} ${cardName} cards (${seconds}s).`;
+    } else {
+      statusText.value = `Done: ${done} ${cardName} cards in ${seconds}s.`;
+    }
+  } catch (e) {
+    statusText.value = `Error: ${e instanceof Error ? e.message : String(e)}`;
+  } finally {
+    store.isReportRunning = false;
+    isRunning.value = false;
+    isStopping.value = false;
   }
-  isRunning.value = false;
-  isStopping.value = false;
 };
 
 /* Report */

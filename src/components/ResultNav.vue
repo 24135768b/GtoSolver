@@ -149,6 +149,24 @@
         >
           {{ spot.player.toUpperCase() }}
         </div>
+        <Tippy
+          v-if="lockStates[spot.index]"
+          class="flex absolute top-2 right-1.5"
+          :content="
+            lockStates[spot.index] === 'applied'
+              ? 'Node lock (in this solve)'
+              : 'Node lock (not solved yet)'
+          "
+        >
+          <LockClosedIcon
+            :class="
+              'w-4 h-4 ' +
+              (lockStates[spot.index] === 'applied'
+                ? 'text-amber-500'
+                : 'text-gray-400')
+            "
+          />
+        </Tippy>
         <div class="flex-grow overflow-y-auto">
           <button
             v-for="action of spot.actions"
@@ -240,9 +258,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, toRefs, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, toRefs, ref, watch } from "vue";
 import { useSavedConfigStore } from "../store";
-import { cardText, average, actionColor } from "../utils";
+import { useNodeLockStore } from "../node-lock";
+import { cardText, average, actionColor, capitalize } from "../utils";
 import * as invokes from "../invokes";
 
 import {
@@ -254,6 +273,7 @@ import {
   SpotPlayer,
 } from "../result-types";
 
+import { Tippy } from "vue-tippy";
 import {
   CheckIcon,
   XMarkIcon,
@@ -261,18 +281,19 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  LockClosedIcon,
 } from "@heroicons/vue/20/solid";
 
 const props = defineProps<{
   isHandlerUpdated: boolean;
-  isLocked: boolean;
+  isBusy: boolean;
   cards: number[][];
   dealtCard: number;
 }>();
 
 const emit = defineEmits<{
   (event: "update:is-handler-updated", value: boolean): void;
-  (event: "update:is-locked", value: boolean): void;
+  (event: "update:is-busy", value: boolean): void;
   (
     event: "trigger-update",
     selectedSpot: Spot | null,
@@ -280,13 +301,16 @@ const emit = defineEmits<{
     currentBoard: number[],
     results: Results,
     chanceReports: ChanceReports | null,
-    totalBetAmount: number[]
+    totalBetAmount: number[],
+    history: number[],
+    pathLabel: string
   ): void;
 }>();
 
 const navDiv = ref<HTMLDivElement | null>(null);
 
 const config = useSavedConfigStore();
+const nodeLock = useNodeLockStore();
 const { isHandlerUpdated, dealtCard } = toRefs(props);
 
 const spots = ref<Spot[]>([]);
@@ -337,8 +361,119 @@ let chanceReports: ChanceReports | null = null;
 let totalBetAmount = [0, 0];
 let totalBetAmountAppended = [0, 0];
 
+/* Node locks */
+
+// "Bet 50", "All-in 200", "Check"
+const actionLabel = (name: string, amount: string) => {
+  const displayName = name === "Allin" ? "All-in" : name;
+  return amount === "0" ? displayName : `${displayName} ${amount}`;
+};
+
+// Selected action (or dealt card) of every spot before `spotIndex`.
+const historyTo = (spotIndex: number) => {
+  return spots.value.slice(1, spotIndex).map((spot) => spot.selectedIndex);
+};
+
+// Readable line to `spotIndex`, e.g. "OOP Check, IP Bet 50" ("Flop root" if
+// no action was taken yet).
+const pathLabelTo = (spotIndex: number) => {
+  const parts: string[] = [];
+  for (const spot of spots.value.slice(1, spotIndex)) {
+    if (spot.type === "player") {
+      const action = spot.actions[spot.selectedIndex];
+      if (!action) continue;
+      const label = actionLabel(action.name, action.amount);
+      parts.push(`${spot.player.toUpperCase()} ${label}`);
+    } else if (spot.type === "chance") {
+      let text = "?";
+      if (spot.selectedIndex !== -1) {
+        const card = cardText(spot.selectedIndex);
+        text = card.rank + card.suitLetter;
+      }
+      parts.push(`${capitalize(spot.player)} ${text}`);
+    }
+  }
+  if (parts.length > 0) return parts.join(", ");
+  return `${capitalize(spots.value[0]?.player ?? "flop")} root`;
+};
+
+// Lock icon state of every spot: only flop decision spots (no chance spot
+// before them) can carry a node lock.
+const lockStates = computed(() => {
+  const isFlop = spots.value[0]?.player === "flop";
+  let isBeforeChance = true;
+  return spots.value.map((spot) => {
+    if (spot.type === "chance") isBeforeChance = false;
+    if (!isFlop || !isBeforeChance || spot.type !== "player") return null;
+    const key = historyTo(spot.index).join(",");
+    if (!nodeLock.lockKeys.includes(key)) return null;
+    return nodeLock.isKeyApplied(key) ? "applied" : "pending";
+  });
+});
+
+let isReady = false;
+let isOpeningPath = false;
+// Set once the results are closed (Build New Tree, locked re-solve): the game
+// may be rebuilt, and querying an unsolved game panics the backend, so a
+// navigation step still running stops before its next backend call.
+let isUnmounted = false;
+
+// Plays the action indices of `path` from the root, stopping at the first
+// step that does not fit the tree, or once the results are closed.
+const replayPath = async (path: number[]) => {
+  for (let k = 0; k < path.length; ++k) {
+    const spot = spots.value[k + 1];
+    const action = path[k];
+    if (
+      !isReady ||
+      props.isBusy ||
+      spot?.type !== "player" ||
+      !Number.isInteger(action) ||
+      action < 0 ||
+      action >= spot.actions.length
+    ) {
+      return;
+    }
+    await play(k + 1, action);
+  }
+};
+
+// Opens `nodeLock.pendingNavPath` once the results are loaded and no
+// navigation is running. `fromRoot`: go back to the root first.
+const openPendingPath = async (fromRoot: boolean) => {
+  if (!isReady || isOpeningPath) return;
+  isOpeningPath = true;
+  try {
+    let path: number[] | null;
+    while (
+      isReady &&
+      !props.isBusy &&
+      (path = nodeLock.pendingNavPath) !== null
+    ) {
+      nodeLock.pendingNavPath = null;
+      if (fromRoot) await selectSpot(1, true);
+      await replayPath(path);
+      fromRoot = true;
+    }
+  } finally {
+    isOpeningPath = false;
+  }
+};
+
+watch([() => nodeLock.pendingNavPath, () => props.isBusy], () => {
+  if (nodeLock.pendingNavPath !== null && !props.isBusy) {
+    openPendingPath(true);
+  }
+});
+
+onUnmounted(() => {
+  isReady = false;
+  isUnmounted = true;
+});
+
 watch(isHandlerUpdated, async () => {
   if (!isHandlerUpdated.value) return;
+  isReady = false;
 
   const l = config.board.length;
   const spot: SpotRoot = {
@@ -354,6 +489,10 @@ watch(isHandlerUpdated, async () => {
 
   await selectSpot(1, true);
   emit("update:is-handler-updated", false);
+
+  // e.g. return to the node the user was on before a locked re-solve
+  isReady = true;
+  await openPendingPath(false);
 });
 
 const selectSpot = async (
@@ -362,7 +501,8 @@ const selectSpot = async (
   fromDeal = false
 ) => {
   if (
-    props.isLocked ||
+    isUnmounted ||
+    props.isBusy ||
     (!needSplice &&
       ((spotIndex === selectedSpotIndex.value && !fromDeal) ||
         spotIndex === selectedChanceIndex.value ||
@@ -379,7 +519,7 @@ const selectSpot = async (
   }
 
   // start processing
-  emit("update:is-locked", true);
+  emit("update:is-busy", true);
 
   // avoid unnecessary update of refs
   selectedSpotIndexTmp = selectedSpotIndex.value;
@@ -403,7 +543,9 @@ const selectSpot = async (
         .slice(1, riverIndex)
         .map((spot) => spot.selectedIndex);
       await invokes.gameApplyHistory(history);
+      if (isUnmounted) return;
       const possibleCards = await invokes.gamePossibleCards();
+      if (isUnmounted) return;
       for (let i = 0; i < 52; ++i) {
         const isDead = !(possibleCards & (1n << BigInt(i)));
         riverSpot.cards[i].isDead = isDead;
@@ -427,7 +569,9 @@ const selectSpot = async (
         .slice(1, -1)
         .map((spot) => spot.selectedIndex);
       await invokes.gameApplyHistory(history);
+      if (isUnmounted) return;
       const results = await invokes.gameGetResults();
+      if (isUnmounted) return;
       if (!results.isEmpty) {
         lastSpot.equityOop = average(results.equity[0], results.normalizer[0]);
       } else {
@@ -468,9 +612,11 @@ const selectSpot = async (
 
   // apply history
   await invokes.gameApplyHistory(history);
+  if (isUnmounted) return;
 
   // obtain results
   results = await invokes.gameGetResults();
+  if (isUnmounted) return;
 
   let append: number[] = [];
   if (selectedChanceIndexTmp !== -1) {
@@ -481,6 +627,7 @@ const selectSpot = async (
 
   // obtain actions after skipped chances
   const nextActions = await invokes.gameActionsAfter(append);
+  if (isUnmounted) return;
 
   canChanceReports.value =
     selectedChanceIndexTmp !== -1 &&
@@ -507,13 +654,16 @@ const selectSpot = async (
       player,
       numActions
     );
+    if (isUnmounted) return;
   } else {
     chanceReports = null;
   }
 
   // update total bet amounts
   totalBetAmount = await invokes.gameTotalBetAmount([]);
+  if (isUnmounted) return;
   totalBetAmountAppended = await invokes.gameTotalBetAmount(append);
+  if (isUnmounted) return;
 
   // if need to splice, splice spots
   if (needSplice) {
@@ -521,6 +671,7 @@ const selectSpot = async (
       spliceSpotsTerminal(spotIndex);
     } else if (nextActions[0] === "chance") {
       await spliceSpotsChance(spotIndex);
+      if (isUnmounted) return;
     } else {
       spliceSpotsPlayer(spotIndex, nextActions);
     }
@@ -557,7 +708,9 @@ const selectSpot = async (
     currentBoard.value,
     results,
     chanceReports,
-    totalBetAmount
+    totalBetAmount,
+    historyTo(selectedSpotIndex.value),
+    pathLabelTo(selectedSpotIndex.value)
   );
 
   // scroll to selected spot
@@ -622,10 +775,12 @@ const spliceSpotsChance = async (spotIndex: number) => {
   let possibleCards = 0n;
   if (!(turnSpot?.type === "chance" && turnSpot.selectedIndex === -1)) {
     possibleCards = await invokes.gamePossibleCards();
+    if (isUnmounted) return;
   }
 
   append.push(-1);
   const nextActions = await invokes.gameActionsAfter(append);
+  if (isUnmounted) return;
 
   let numBetActions = nextActions.length;
   while (
@@ -715,6 +870,9 @@ const spliceSpotsPlayer = (spotIndex: number, actions: string[]) => {
 };
 
 const play = async (spotIndex: number, actionIndex: number) => {
+  // do not change the selection while another navigation is running
+  if (props.isBusy) return;
+
   const spot = spots.value[spotIndex] as SpotPlayer;
 
   if (spot.selectedIndex !== -1) {
@@ -727,6 +885,8 @@ const play = async (spotIndex: number, actionIndex: number) => {
 };
 
 const deal = async (card: number) => {
+  if (props.isBusy) return;
+
   const spot = selectedChance.value;
   if (!spot) throw new Error("null spot");
 
@@ -746,6 +906,8 @@ const dealArrow = async (
   rankDir: number,
   suitDir: number
 ) => {
+  if (props.isBusy) return;
+
   const offset = rankDir ? 4 * rankDir : suitDir;
   let card = spot.selectedIndex + offset;
 

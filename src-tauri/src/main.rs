@@ -5,11 +5,13 @@
 
 mod aggregate;
 mod bunching;
+mod node_lock;
 mod range;
 mod solver;
 mod tree;
 use crate::aggregate::*;
 use crate::bunching::*;
+use crate::node_lock::*;
 use crate::range::*;
 use crate::solver::*;
 use crate::tree::*;
@@ -71,7 +73,9 @@ fn main() {
             game_possible_cards,
             game_get_results,
             game_get_chance_reports,
-            aggregate_solve_street
+            aggregate_solve_street,
+            game_apply_node_locks,
+            game_root_summary
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -17,10 +17,14 @@
           :key="col"
           :class="
             'relative border border-black ' +
-            (clickedCellIndex === cellIndex(row, col) ? 'clicked-cell' : '')
+            (clickedCellIndex === cellIndex(row, col) ? 'clicked-cell ' : '') +
+            (isLockMode && isSelectable(cellIndex(row, col))
+              ? 'cursor-pointer'
+              : '')
           "
           @click="onClickCell(row, col)"
-          @mouseenter="onMouseEnterCell(row, col)"
+          @mousedown="onMouseDownCell(row, col, $event)"
+          @mouseenter="onMouseEnterCell(row, col, $event)"
         >
           <div
             :class="
@@ -62,6 +66,31 @@
               }}</span></span
             >
           </div>
+          <div
+            v-if="
+              cellOutlines[cellIndex(row, col)].lock ||
+              cellOutlines[cellIndex(row, col)].selected
+            "
+            class="absolute inset-0 z-20 pointer-events-none"
+          >
+            <div
+              v-if="cellOutlines[cellIndex(row, col)].lock === 'explicit'"
+              class="absolute inset-0 border-2 border-amber-400 outline-shadow"
+            ></div>
+            <div
+              v-else-if="cellOutlines[cellIndex(row, col)].lock === 'frozen'"
+              class="absolute inset-0 border border-dashed border-amber-400"
+            ></div>
+            <div
+              v-if="cellOutlines[cellIndex(row, col)].selected"
+              :class="
+                'absolute border-2 border-sky-400 outline-shadow ' +
+                (cellOutlines[cellIndex(row, col)].lock
+                  ? 'inset-[3px]'
+                  : 'inset-0')
+              "
+            ></div>
+          </div>
         </td>
       </tr>
     </table>
@@ -69,7 +98,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, toRefs, onUnmounted, watch } from "vue";
+import { computed, ref, toRefs, onMounted, onUnmounted, watch } from "vue";
 import { useSavedConfigStore } from "../store";
 import {
   ranks,
@@ -135,7 +164,7 @@ const getColor = (
   return colorString(retColor);
 };
 
-const props = defineProps<{
+interface Props {
   cards: number[][];
   selectedSpot: Spot;
   selectedChance: SpotChance | null;
@@ -145,10 +174,23 @@ const props = defineProps<{
   displayOptions: DisplayOptions;
   displayPlayer: "oop" | "ip";
   isCompareMode: boolean;
-}>();
+  /** Node lock editor: drag on cells to select hand classes. */
+  lockEditMode?: boolean;
+  /** Selected cells (0..168) of the node lock editor. */
+  selectedCells?: number[];
+  /** Locked cells of this node: explicit hand classes or frozen combos. */
+  lockCells?: Record<number, "explicit" | "frozen">;
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  lockEditMode: false,
+  selectedCells: () => [],
+  lockCells: () => ({}),
+});
 
 const emit = defineEmits<{
   (event: "update-hover-content", content: HoverContent | null): void;
+  (event: "update:selected-cells", cells: number[]): void;
 }>();
 
 const config = useSavedConfigStore();
@@ -443,8 +485,95 @@ const cellValueText = computed(() => {
   });
 });
 
+/* Node lock editor */
+
+const isLockMode = computed(() => props.lockEditMode && !props.isCompareMode);
+
+const cellOutlines = computed(() => {
+  const selected = new Set(isLockMode.value ? props.selectedCells : []);
+  return Array.from({ length: 13 * 13 }, (_, i) => ({
+    lock: props.lockCells[i] ?? null,
+    selected: selected.has(i),
+  }));
+});
+
+// Cells with hands can be selected. A locked cell can always be selected (to
+// unlock it), even when its hands no longer reach the node in this solve.
+const isSelectable = (index: number) =>
+  cellData.value[index].length > 0 || props.lockCells[index] === "explicit";
+
+// A drag adds every cell it passes over, or removes them when the first cell
+// was already selected. `dragCells` is null while no drag is running.
+let dragCells: Set<number> | null = null;
+let dragAdds = true;
+let dragLast = -1;
+
+// Cells on the straight line after `from` up to `to` (0..168), so that a
+// fast drag does not skip the cells it jumped over.
+const cellsBetween = (from: number, to: number) => {
+  const [r0, c0] = [Math.floor(from / 13), from % 13];
+  const [r1, c1] = [Math.floor(to / 13), to % 13];
+  const steps = Math.max(Math.abs(r1 - r0), Math.abs(c1 - c0));
+  return Array.from({ length: steps }, (_, k) => {
+    const r = Math.round(r0 + ((r1 - r0) * (k + 1)) / steps);
+    const c = Math.round(c0 + ((c1 - c0) * (k + 1)) / steps);
+    return r * 13 + c;
+  });
+};
+
+const dragTo = (index: number) => {
+  if (!dragCells) return;
+  const cells = dragLast === -1 ? [index] : cellsBetween(dragLast, index);
+  dragLast = index;
+
+  let isChanged = false;
+  for (const cell of cells) {
+    if (!isSelectable(cell)) continue;
+    if (dragCells.has(cell) === dragAdds) continue;
+    if (dragAdds) {
+      dragCells.add(cell);
+    } else {
+      dragCells.delete(cell);
+    }
+    isChanged = true;
+  }
+
+  if (isChanged) {
+    emit(
+      "update:selected-cells",
+      [...dragCells].sort((a, b) => a - b)
+    );
+  }
+};
+
+const onMouseDownCell = (row: number, col: number, event: MouseEvent) => {
+  const index = cellIndex(row, col);
+  if (!isLockMode.value || event.button !== 0 || !isSelectable(index)) return;
+  dragCells = new Set(props.selectedCells);
+  dragAdds = !dragCells.has(index);
+  dragLast = -1;
+  dragTo(index);
+};
+
+const endDrag = () => {
+  dragCells = null;
+  dragLast = -1;
+};
+
+onMounted(() => window.addEventListener("mouseup", endDrag));
+onUnmounted(() => window.removeEventListener("mouseup", endDrag));
+
+// clicks do not pin cells while editing locks
+watch(isLockMode, (value) => {
+  endDrag();
+  if (value && clickedCellIndex.value !== -1) {
+    clickedCellIndex.value = -1;
+    emit("update-hover-content", null);
+  }
+});
+
 const onClickCell = (row: number, col: number) => {
-  if (props.isCompareMode) return;
+  if (props.isCompareMode || isLockMode.value) return;
   const index = cellIndex(row, col);
   if (!hasWeight(row, col)) {
     clickedCellIndex.value = -1;
@@ -458,7 +587,10 @@ const onClickCell = (row: number, col: number) => {
   }
 };
 
-const onMouseEnterCell = (row: number, col: number) => {
+const onMouseEnterCell = (row: number, col: number, event?: MouseEvent) => {
+  // the button was released where no mouseup reached the window
+  if (event && !(event.buttons & 1)) endDrag();
+  dragTo(cellIndex(row, col));
   if (props.isCompareMode || clickedCellIndex.value !== -1) return;
   if (hasWeight(row, col) && cellData.value) {
     const index = cellIndex(row, col);
@@ -473,6 +605,8 @@ const onMouseEnterCell = (row: number, col: number) => {
 };
 
 const onMouseLeaveTable = () => {
+  // a drag that comes back into the grid does not fill the gap
+  dragLast = -1;
   if (props.isCompareMode || clickedCellIndex.value !== -1) return;
   emit("update-hover-content", null);
 };
@@ -492,5 +626,10 @@ let strTmp = "";
   @apply absolute -left-px -top-px z-10 border-2 border-red-500;
   width: calc(100% + 2px);
   height: calc(100% + 2px);
+}
+
+/* dark inner line so the outline stays visible on any action color */
+.outline-shadow {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.6);
 }
 </style>

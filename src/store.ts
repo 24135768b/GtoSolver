@@ -105,11 +105,16 @@ export const useStore = defineStore("app", {
     isBunchingEnabled: false,
     isBunchingRunning: false,
     bunchingFlop: [] as number[],
+    /** Identity of the finished bunching precomputation (null while there is
+     * no data), so a locked re-solve can tell recomputed data apart. */
+    bunchingId: null as number | null,
     isSolverRunning: false,
     isSolverPaused: false,
     isSolverFinished: false,
     isSolverError: false,
     isFinalizing: false,
+    /** A turn/river aggregate report is running (it uses the thread pool). */
+    isReportRunning: false,
   }),
 
   getters: {

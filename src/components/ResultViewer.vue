@@ -23,11 +23,11 @@
   <div v-else class="flex flex-col h-full">
     <ResultNav
       :is-handler-updated="isHandlerUpdated"
-      :is-locked="isLocked"
+      :is-busy="isBusy || isResolving"
       :cards="cards"
       :dealt-card="dealtCard"
       @update:is-handler-updated="(value) => (isHandlerUpdated = value)"
-      @update:is-locked="(value) => (isLocked = value)"
+      @update:is-busy="(value) => (isBusy = value)"
       @trigger-update="onUpdateSpot"
     />
 
@@ -37,10 +37,12 @@
       :auto-player-basics="autoPlayerBasics"
       :auto-player-chance="autoPlayerChance"
       :copy-success="copySuccess"
+      :is-lock-panel-open="isLockPanelOpen"
       @update:display-mode="updateDisplayMode"
       @update:display-options="updateDisplayOptions"
       @copy-to-clipboard="copyRangeTextToClipboard"
       @reset-copy-success="resetCopySuccess"
+      @update:is-lock-panel-open="(value) => (isLockPanelOpen = value)"
     />
 
     <div
@@ -59,10 +61,31 @@
           :display-options="displayOptions"
           :display-player="displayPlayerBasics"
           :is-compare-mode="false"
+          :lock-edit-mode="isLockPanelOpen && lockable"
+          :selected-cells="selectedCells"
+          :lock-cells="lockCells"
           @update-hover-content="onUpdateHoverContent"
+          @update:selected-cells="(cells) => (selectedCells = cells)"
+        />
+
+        <NodeLockPanel
+          v-if="isLockPanelOpen"
+          style="flex: 3"
+          :lockable="lockable"
+          :is-flop-node="isFlopNode"
+          :is-busy="isBusy || isResolving"
+          :selected-spot="selectedSpot"
+          :history="history"
+          :path-label="pathLabel"
+          :results="results"
+          :cards="cards"
+          :selected-cells="selectedCells"
+          @update:selected-cells="(cells) => (selectedCells = cells)"
+          @resolve="onResolve"
         />
 
         <ResultTable
+          v-else
           style="flex: 3"
           table-mode="basics"
           :cards="cards"
@@ -136,7 +159,8 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useStore } from "../store";
+import { useStore, useSavedConfigStore } from "../store";
+import { useNodeLockStore, pairCell } from "../node-lock";
 import * as invokes from "../invokes";
 import { ranks, suitLetters } from "../utils";
 
@@ -158,13 +182,17 @@ import ResultTable from "./ResultTable.vue";
 import ResultCompare from "./ResultCompare.vue";
 import ResultGraphs from "./ResultGraphs.vue";
 import ResultChance from "./ResultChance.vue";
+import NodeLockPanel from "./NodeLockPanel.vue";
 
 const store = useStore();
+const savedConfig = useSavedConfigStore();
+const nodeLock = useNodeLockStore();
 
 /* Navigation */
 
 const isHandlerUpdated = ref(false);
-const isLocked = ref(false);
+// a navigation step is running in ResultNav
+const isBusy = ref(false);
 
 const cards = ref<number[][]>([[], []]);
 const dealtCard = ref(-1);
@@ -175,6 +203,11 @@ const currentBoard = ref<number[]>([]);
 const results = ref<Results | null>(null);
 const chanceReports = ref<ChanceReports | null>(null);
 const totalBetAmount = ref([0, 0]);
+// selected actions (and dealt cards) before the selected spot
+const history = ref<number[]>([]);
+const pathLabel = ref("");
+// hand classes (0..168) selected in the node lock editor
+const selectedCells = ref<number[]>([]);
 
 const isSolverFinished = ref(false);
 store.$subscribe(async (_, store) => {
@@ -188,7 +221,10 @@ store.$subscribe(async (_, store) => {
 });
 
 const init = async () => {
-  cards.value = await invokes.gamePrivateCards();
+  const newCards = await invokes.gamePrivateCards();
+  // a new solve (e.g. a locked re-solve) may have started meanwhile
+  if (!isSolverFinished.value) return;
+  cards.value = newCards;
   isHandlerUpdated.value = true;
 };
 
@@ -198,6 +234,14 @@ const clear = () => {
   selectedChance.value = null;
   results.value = null;
   chanceReports.value = null;
+  history.value = [];
+  pathLabel.value = "";
+  selectedCells.value = [];
+  isBusy.value = false;
+  isHandlerUpdated.value = false;
+  // a "Go" deferred while busy belongs to the closed results; a locked
+  // re-solve sets its return path only once it has finished
+  nodeLock.pendingNavPath = null;
 };
 
 const onUpdateSpot = (
@@ -206,7 +250,9 @@ const onUpdateSpot = (
   newCurrentBoard: number[],
   newResults: Results,
   newChanceReports: ChanceReports | null,
-  newTotalBetAmount: number[]
+  newTotalBetAmount: number[],
+  newHistory: number[],
+  newPathLabel: string
 ) => {
   dealtCard.value = -1;
   selectedSpot.value = newSelectedSpot;
@@ -215,7 +261,10 @@ const onUpdateSpot = (
   results.value = newResults;
   chanceReports.value = newChanceReports;
   totalBetAmount.value = newTotalBetAmount;
-  isLocked.value = false;
+  history.value = newHistory;
+  pathLabel.value = newPathLabel;
+  selectedCells.value = [];
+  isBusy.value = false;
 
   chanceMode.value = newSelectedChance?.player ?? "";
 };
@@ -324,6 +373,12 @@ const autoPlayerChance = computed(() => {
 });
 
 const displayPlayerBasics = computed(() => {
+  // the lock editor always shows the acting player
+  const spot = selectedSpot.value;
+  if (isLockPanelOpen.value && lockable.value && spot?.type === "player") {
+    return spot.player;
+  }
+
   const optionPlayer = displayOptions.value.playerBasics;
   if (optionPlayer === "auto") {
     return autoPlayerBasics.value;
@@ -351,5 +406,69 @@ const onUpdateHoverContent = (content: HoverContent | null) => {
 
 const onDealCard = (card: number) => {
   dealtCard.value = card;
+};
+
+/* Node locks */
+
+const isLockPanelOpen = ref(false);
+
+// a decision spot on the flop of a flop game (no chance card on the way)
+const isFlopNode = computed(() => {
+  return (
+    selectedSpot.value?.type === "player" &&
+    selectedChance.value === null &&
+    currentBoard.value.length === 3 &&
+    savedConfig.board.length === 3
+  );
+});
+
+// this node can be locked: flop decision with results of its acting player
+const lockable = computed(() => {
+  const spot = selectedSpot.value;
+  const res = results.value;
+  if (!isFlopNode.value || spot?.type !== "player" || !res) return false;
+  const playerIndex = spot.player === "oop" ? 0 : 1;
+  return (
+    displayMode.value === "basics" &&
+    res.currentPlayer === spot.player &&
+    !(res.isEmpty & (1 << playerIndex))
+  );
+});
+
+// outlines of this node's locked cells, shown on the acting player's grid
+const lockCells = computed(() => {
+  const ret: Record<number, "explicit" | "frozen"> = {};
+  const spot = selectedSpot.value;
+  if (!lockable.value || spot?.type !== "player") return ret;
+  if (displayPlayerBasics.value !== spot.player) return ret;
+
+  // only a lock that fits this node (same player and actions)
+  const lock = nodeLock.findLock(history.value.join(","));
+  if (
+    !lock ||
+    lock.player !== (spot.player === "oop" ? 0 : 1) ||
+    lock.actions.length !== spot.actions.length ||
+    spot.actions.some((a, i) => lock.actions[i] !== `${a.name}:${a.amount}`)
+  ) {
+    return ret;
+  }
+
+  for (const { pair } of lock.frozen) ret[pairCell(pair)] = "frozen";
+  for (const { cell } of lock.classes) ret[cell] = "explicit";
+  return ret;
+});
+
+// A re-solve request is being checked. Navigation waits for it: once it is
+// accepted, the game is rebuilt and must not be queried any more.
+const isResolving = ref(false);
+
+const onResolve = async (returnPath: number[]) => {
+  if (isBusy.value || isResolving.value) return;
+  isResolving.value = true;
+  try {
+    await nodeLock.requestResolve(returnPath);
+  } finally {
+    isResolving.value = false;
+  }
 };
 </script>

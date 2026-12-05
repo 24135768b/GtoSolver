@@ -210,9 +210,20 @@ pub fn game_set_bunching(
     game_state: tauri::State<Mutex<PostFlopGame>>,
 ) -> Option<String> {
     let bunching_data = bunching_state.lock().unwrap();
-    let bunching_data = bunching_data.as_ref().unwrap();
     let mut game = game_state.lock().unwrap();
-    game.set_bunching_effect(bunching_data).err()
+    set_bunching(&mut game, bunching_data.as_ref())
+}
+
+/// Applies the bunching data to the game. The data can be cleared while a
+/// solve starts, so missing data is an error, not a panic.
+pub fn set_bunching(
+    game: &mut PostFlopGame,
+    bunching_data: Option<&BunchingData>,
+) -> Option<String> {
+    match bunching_data {
+        Some(bunching_data) => game.set_bunching_effect(bunching_data).err(),
+        None => Some("Bunching data is not ready".to_string()),
+    }
 }
 
 #[tauri::command(async)]

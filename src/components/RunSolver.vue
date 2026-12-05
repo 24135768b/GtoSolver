@@ -24,6 +24,12 @@
 
   <div class="my-1">Status: {{ treeStatus }}</div>
 
+  <div v-if="treeNotice" class="my-1 text-orange-500">{{ treeNotice }}</div>
+
+  <div v-if="lockNotice" class="my-1 text-orange-500 font-semibold">
+    Re-solve with locks: {{ lockNotice }}
+  </div>
+
   <div v-if="isTreeBuilt" class="mt-3">
     <div>
       Precision mode:
@@ -226,6 +232,7 @@
         :disabled="
           store.hasSolverRun ||
           store.isBunchingRunning ||
+          store.isReportRunning ||
           memoryUsageSelected > maxMemoryUsage ||
           !areFlopMatching ||
           numThreads < 1 ||
@@ -236,7 +243,7 @@
           maxIterations % 1 !== 0 ||
           maxIterations > 100000
         "
-        @click="runSolver"
+        @click="runSolver()"
       >
         Run Solver
       </button>
@@ -260,6 +267,7 @@
         class="button-base button-green"
         :disabled="
           store.isBunchingRunning ||
+          store.isReportRunning ||
           numThreads < 1 ||
           numThreads > 64 ||
           numThreads % 1 !== 0 ||
@@ -287,6 +295,9 @@
     </div>
 
     <div v-if="store.hasSolverRun" class="mt-6">
+      <div v-if="lockedSolveText" class="mb-1 font-semibold text-amber-600">
+        {{ lockedSolveText }}
+      </div>
       <div class="flex items-center">
         <span
           v-if="store.isSolverRunning || store.isFinalizing"
@@ -314,7 +325,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   useStore,
   useConfigStore,
@@ -325,11 +336,17 @@ import {
 } from "../store";
 import {
   MAX_AMOUNT,
-  convertBetString,
   ROOT_LINE_STRING,
   INVALID_LINE_STRING,
   readableLineString,
 } from "../utils";
+import {
+  useNodeLockStore,
+  captureSpot,
+  copySpotConfig,
+  gameInitArgs,
+} from "../node-lock";
+import { NodeLockInput } from "../result-types";
 import * as invokes from "../invokes";
 
 import { Tippy } from "vue-tippy";
@@ -452,6 +469,7 @@ const store = useStore();
 const config = useConfigStore();
 const tmpConfig = useTmpConfigStore();
 const savedConfig = useSavedConfigStore();
+const nodeLock = useNodeLockStore();
 
 const numThreads = ref(navigator.hardwareConcurrency || 1);
 const targetExploitability = ref(0.3);
@@ -474,6 +492,14 @@ const pauseFlag = ref(false);
 const currentIteration = ref(-1);
 const exploitability = ref(Number.POSITIVE_INFINITY);
 const elapsedTimeMs = ref(-1);
+
+// The current run is a locked re-solve (kept across pause / resume).
+const isLockedRun = ref(false);
+const lockedKeys = ref<string[]>([]);
+const lockNotice = ref("");
+// Set when Build New Tree cleared the node locks (a different spot).
+const treeNotice = ref("");
+let lockedReturnPath: number[] = [];
 
 let startTime = 0;
 let exploitabilityUpdated = false;
@@ -514,11 +540,41 @@ const areFlopMatching = computed(() => {
   );
 });
 
+// Same checks as the Run button; a locked re-solve does not go through it.
+const settingsError = computed(() => {
+  const threads = numThreads.value;
+  if (threads < 1 || threads > 64 || threads % 1 !== 0) {
+    return "Invalid number of threads";
+  }
+  if (!(targetExploitability.value > 0)) {
+    return "Invalid target exploitability";
+  }
+  const iterations = maxIterations.value;
+  if (iterations < 0 || iterations % 1 !== 0 || iterations > 100000) {
+    return "Invalid maximum number of iterations";
+  }
+  return null;
+});
+
+const lockedSolveText = computed(() => {
+  const count = isLockedRun.value
+    ? lockedKeys.value.length
+    : nodeLock.isLockedSolve
+    ? nodeLock.appliedKeys.length
+    : -1;
+  if (count === -1) return "";
+  return `Locked solve: ${count} node ${count === 1 ? "lock" : "locks"}`;
+});
+
 const iterationText = computed(() => {
   if (currentIteration.value === -1) {
     return "Allocating memory...";
   } else if (currentIteration.value === -2) {
     return "Collecting bunching data...";
+  } else if (currentIteration.value === -3) {
+    return "Applying node locks...";
+  } else if (currentIteration.value === -4) {
+    return "Rebuilding the tree...";
   } else {
     return `Iteration: ${currentIteration.value}`;
   }
@@ -529,7 +585,7 @@ const exploitabilityText = computed(() => {
     return "";
   } else {
     const valueText = exploitability.value.toFixed(2);
-    const percent = (exploitability.value * 100) / config.startingPot;
+    const percent = (exploitability.value * 100) / savedConfig.startingPot;
     const percentText = `${percent.toFixed(2)}%`;
     return `Exploitability: ${valueText} (${percentText})`;
   }
@@ -543,8 +599,13 @@ const timeText = computed(() => {
   }
 });
 
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 const buildTree = async () => {
   isTreeBuilt.value = false;
+  isLockedRun.value = false;
+  lockNotice.value = "";
+  treeNotice.value = "";
 
   const configError = checkConfig(config);
   if (configError !== null) {
@@ -556,48 +617,42 @@ const buildTree = async () => {
   isTreeBuilding.value = true;
   treeStatus.value = "Building tree...";
 
-  const errorString = await invokes.gameInit(
-    tmpConfig.board,
-    tmpConfig.startingPot,
-    tmpConfig.effectiveStack,
-    tmpConfig.rakePercent / 100,
-    tmpConfig.rakeCap,
-    tmpConfig.donkOption,
-    convertBetString(tmpConfig.oopFlopBet),
-    convertBetString(tmpConfig.oopFlopRaise),
-    convertBetString(tmpConfig.oopTurnBet),
-    convertBetString(tmpConfig.oopTurnRaise),
-    tmpConfig.donkOption ? convertBetString(tmpConfig.oopTurnDonk) : "",
-    convertBetString(tmpConfig.oopRiverBet),
-    convertBetString(tmpConfig.oopRiverRaise),
-    tmpConfig.donkOption ? convertBetString(tmpConfig.oopRiverDonk) : "",
-    convertBetString(tmpConfig.ipFlopBet),
-    convertBetString(tmpConfig.ipFlopRaise),
-    convertBetString(tmpConfig.ipTurnBet),
-    convertBetString(tmpConfig.ipTurnRaise),
-    convertBetString(tmpConfig.ipRiverBet),
-    convertBetString(tmpConfig.ipRiverRaise),
-    tmpConfig.addAllInThreshold / 100,
-    tmpConfig.forceAllInThreshold / 100,
-    tmpConfig.mergingThreshold / 100,
-    tmpConfig.addedLines,
-    tmpConfig.removedLines
-  );
+  // The old game is replaced (or left unusable if the build fails), so close
+  // its results before calling the backend.
+  store.isSolverRunning = false;
+  store.isSolverPaused = false;
+  store.isSolverFinished = false;
+  store.isSolverError = false;
 
-  if (errorString) {
+  try {
+    const spotConfig = copySpotConfig(tmpConfig);
+    const spot = await captureSpot(spotConfig);
+    const errorString = await invokes.gameInit(...gameInitArgs(spotConfig));
+
+    if (errorString) {
+      isTreeBuilding.value = false;
+      treeStatus.value = "Error: " + errorString;
+      return;
+    }
+
+    saveConfig();
+    const hadLocks = nodeLock.locks.length > 0;
+    nodeLock.onTreeBuilt(spot);
+    if (hadLocks && nodeLock.locks.length === 0) {
+      treeNotice.value = nodeLock.message;
+    }
+
+    [memoryUsageRaw.value, memoryUsageRawCompressed.value] =
+      await invokes.gameMemoryUsage();
+    memoryUsageBunching.value = await invokes.gameMemoryUsageBunching();
+
+    osName.value = await invokes.osName();
+    [availableMemory.value, totalMemory.value] = await invokes.memory();
+  } catch (e) {
     isTreeBuilding.value = false;
-    treeStatus.value = "Error: " + errorString;
+    treeStatus.value = "Error: " + errorText(e);
     return;
   }
-
-  saveConfig();
-
-  [memoryUsageRaw.value, memoryUsageRawCompressed.value] =
-    await invokes.gameMemoryUsage();
-  memoryUsageBunching.value = await invokes.gameMemoryUsageBunching();
-
-  osName.value = await invokes.osName();
-  [availableMemory.value, totalMemory.value] = await invokes.memory();
 
   if (osName.value === "macos") {
     // available memory is not useful on macOS
@@ -616,41 +671,82 @@ const buildTree = async () => {
   isTreeBuilding.value = false;
   isTreeBuilt.value = true;
   treeStatus.value = "Successfully built tree";
-
-  store.isSolverRunning = false;
-  store.isSolverPaused = false;
-  store.isSolverFinished = false;
-  store.isSolverError = false;
 };
 
-const runSolver = async () => {
+// Clears the progress of the previous run and starts the clock.
+const resetProgress = () => {
   terminateFlag.value = false;
   pauseFlag.value = false;
   currentIteration.value = -1;
   exploitability.value = Number.POSITIVE_INFINITY;
   elapsedTimeMs.value = -1;
-
-  store.isSolverRunning = true;
-
   startTime = performance.now();
+};
 
-  await invokes.setNumThreads(numThreads.value);
-  await invokes.gameAllocateMemory(isCompressionEnabled.value);
+const setSolverError = (message: string) => {
+  solverErrorText.value = "Error: " + message;
+  store.isSolverRunning = false;
+  store.isSolverPaused = false;
+  store.isFinalizing = false;
+  store.isSolverError = true;
+  isLockedRun.value = false;
+};
 
-  if (store.isBunchingEnabled && store.bunchingFlop.length > 0) {
-    currentIteration.value = -2;
-    const errorString = await invokes.gameSetBunching();
-    if (errorString) {
-      solverErrorText.value = "Error: " + errorString;
-      store.isSolverRunning = false;
-      store.isSolverError = true;
-      return;
+// The Run button calls runSolver(). Only runLockedSolve passes `locks`, and
+// it takes `bunching` from the solved spot instead of the live settings.
+const runSolver = async (
+  locks: NodeLockInput[] | null = null,
+  bunching = store.isBunchingEnabled && store.bunchingFlop.length > 0
+) => {
+  if (!locks) {
+    // a normal Run never applies locks and becomes the new baseline
+    isLockedRun.value = false;
+    lockNotice.value = "";
+    resetProgress();
+
+    // the baseline spot must say whether (and which) bunching was applied
+    const built = nodeLock.builtSpot;
+    const bunchingId = bunching ? store.bunchingId : null;
+    if (
+      built &&
+      (built.bunching !== bunching || built.bunchingId !== bunchingId)
+    ) {
+      nodeLock.builtSpot = { ...built, bunching, bunchingId };
     }
   }
 
-  currentIteration.value = 0;
-  exploitability.value = Math.max(await invokes.gameExploitability(), 0);
-  exploitabilityUpdated = true;
+  currentIteration.value = -1;
+  store.isSolverRunning = true;
+
+  try {
+    await invokes.setNumThreads(numThreads.value);
+    await invokes.gameAllocateMemory(isCompressionEnabled.value);
+
+    if (bunching) {
+      currentIteration.value = -2;
+      const errorString = await invokes.gameSetBunching();
+      if (errorString) {
+        setSolverError(errorString);
+        return;
+      }
+    }
+
+    if (locks) {
+      currentIteration.value = -3;
+      const errorString = await invokes.gameApplyNodeLocks(locks);
+      if (errorString) {
+        setSolverError(errorString);
+        return;
+      }
+    }
+
+    currentIteration.value = 0;
+    exploitability.value = Math.max(await invokes.gameExploitability(), 0);
+    exploitabilityUpdated = true;
+  } catch (e) {
+    setSolverError(errorText(e));
+    return;
+  }
 
   await resumeSolver();
 };
@@ -659,51 +755,164 @@ const resumeSolver = async () => {
   store.isSolverRunning = true;
   store.isSolverPaused = false;
 
-  if (startTime === 0) {
-    startTime = performance.now();
-    await invokes.setNumThreads(numThreads.value);
-  }
-
-  const target = (config.startingPot * targetExploitability.value) / 100;
-
-  while (
-    !terminateFlag.value &&
-    currentIteration.value < maxIterations.value &&
-    exploitability.value > target
-  ) {
-    if (pauseFlag.value) {
-      const end = performance.now();
-      elapsedTimeMs.value += end - startTime;
-      startTime = 0;
-      pauseFlag.value = false;
-      store.isSolverRunning = false;
-      store.isSolverPaused = true;
-      return;
+  try {
+    if (startTime === 0) {
+      startTime = performance.now();
+      await invokes.setNumThreads(numThreads.value);
     }
 
-    await invokes.gameSolveStep(currentIteration.value);
-    ++currentIteration.value;
-    exploitabilityUpdated = false;
+    // savedConfig is the spot being solved (also for a locked re-solve)
+    const target = (savedConfig.startingPot * targetExploitability.value) / 100;
 
-    if (currentIteration.value % 10 === 0) {
+    while (
+      !terminateFlag.value &&
+      currentIteration.value < maxIterations.value &&
+      exploitability.value > target
+    ) {
+      if (pauseFlag.value) {
+        const end = performance.now();
+        elapsedTimeMs.value += end - startTime;
+        startTime = 0;
+        pauseFlag.value = false;
+        store.isSolverRunning = false;
+        store.isSolverPaused = true;
+        return;
+      }
+
+      await invokes.gameSolveStep(currentIteration.value);
+      ++currentIteration.value;
+      exploitabilityUpdated = false;
+
+      if (currentIteration.value % 10 === 0) {
+        exploitability.value = Math.max(await invokes.gameExploitability(), 0);
+        exploitabilityUpdated = true;
+      }
+    }
+
+    if (!exploitabilityUpdated) {
       exploitability.value = Math.max(await invokes.gameExploitability(), 0);
-      exploitabilityUpdated = true;
     }
+
+    store.isSolverRunning = false;
+    store.isFinalizing = true;
+
+    await invokes.gameFinalize();
+  } catch (e) {
+    setSolverError(errorText(e));
+    return;
   }
 
-  if (!exploitabilityUpdated) {
-    exploitability.value = Math.max(await invokes.gameExploitability(), 0);
+  const summary = await invokes.gameRootSummary().catch(() => null);
+  const wasLocked = isLockedRun.value;
+  if (wasLocked) {
+    nodeLock.onLockedSolveFinished(summary, lockedKeys.value);
+    nodeLock.pendingNavPath = lockedReturnPath;
+  } else {
+    nodeLock.onUnlockedSolveFinished(summary);
   }
-
-  store.isSolverRunning = false;
-  store.isFinalizing = true;
-
-  await invokes.gameFinalize();
+  isLockedRun.value = false;
 
   store.isFinalizing = false;
   store.isSolverFinished = true;
+  if (wasLocked) store.navView = "results";
 
   const end = performance.now();
   elapsedTimeMs.value += end - startTime;
 };
+
+/* Node locking */
+
+// Rebuilds the spot of the last unlocked solve, applies every lock and solves
+// it with the current settings, then returns to the results at `returnPath`.
+const runLockedSolve = async (returnPath: number[]) => {
+  const refuse = (reason: string) => {
+    nodeLock.message = reason;
+    lockNotice.value = reason;
+  };
+
+  if (
+    store.isSolverRunning ||
+    store.isSolverPaused ||
+    store.isFinalizing ||
+    isTreeBuilding.value ||
+    store.isBunchingRunning ||
+    store.isReportRunning
+  ) {
+    refuse(
+      "Wait for the running solve, tree build, bunching precomputation or report to finish."
+    );
+    return;
+  }
+
+  const solvedSpot = nodeLock.solvedSpot;
+  if (!solvedSpot) {
+    refuse("Run a normal solve of this spot first.");
+    return;
+  }
+  if (nodeLock.locks.length === 0) {
+    refuse("Add a node lock first.");
+    return;
+  }
+  if (settingsError.value) {
+    refuse(`${settingsError.value} on the Run Solver page.`);
+    return;
+  }
+
+  const bunching = solvedSpot.bunching;
+  const isBunchingReady =
+    store.isBunchingEnabled && store.bunchingFlop.length > 0;
+  if (bunching && !isBunchingReady) {
+    refuse("Bunching settings changed since the last solve.");
+    return;
+  }
+  if (bunching && solvedSpot.bunchingId !== store.bunchingId) {
+    refuse(
+      "Bunching data changed since the last solve. Run a normal solve first."
+    );
+    return;
+  }
+
+  const spotConfig = copySpotConfig(solvedSpot.config);
+  lockedKeys.value = [...nodeLock.lockKeys];
+  const locks = nodeLock.inputs();
+  lockedReturnPath = [...returnPath];
+  nodeLock.onLockedSolveStarted();
+  lockNotice.value = "";
+  treeNotice.value = "";
+
+  // Close the results first: no results query may reach the unsolved game.
+  store.isSolverFinished = false;
+  store.isSolverPaused = false;
+  store.isSolverError = false;
+  store.isSolverRunning = true;
+  isLockedRun.value = true;
+  isTreeBuilt.value = true;
+  resetProgress();
+  currentIteration.value = -4;
+  await nextTick();
+
+  try {
+    const errorString = await invokes.gameInit(...gameInitArgs(spotConfig));
+    if (errorString) {
+      setSolverError(errorString);
+      return;
+    }
+  } catch (e) {
+    setSolverError(errorText(e));
+    return;
+  }
+
+  savedConfig.$patch(spotConfig);
+
+  await runSolver(locks, bunching);
+};
+
+watch(
+  () => nodeLock.resolveRequest,
+  (request) => {
+    if (!request) return;
+    nodeLock.resolveRequest = null;
+    runLockedSolve(request.returnPath);
+  }
+);
 </script>

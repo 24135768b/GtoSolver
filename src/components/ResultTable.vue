@@ -346,7 +346,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, toRefs, watch } from "vue";
+import { computed, onUnmounted, reactive, ref, toRefs, watch } from "vue";
 
 import {
   ranks,
@@ -540,6 +540,8 @@ const assignTableHeight = () => {
 
 watch(tableDiv, assignTableHeight);
 window.addEventListener("resize", assignTableHeight);
+// the lock panel swaps this table in and out; don't keep dead instances alive
+onUnmounted(() => window.removeEventListener("resize", assignTableHeight));
 
 const pairText = (pair: number) => {
   const card1 = pair & 0xff;

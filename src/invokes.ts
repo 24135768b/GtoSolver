@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api";
-import { Results, ChanceReports, AggregateResult } from "./result-types";
+import {
+  Results,
+  ChanceReports,
+  AggregateResult,
+  NodeLockInput,
+  RootSummary,
+} from "./result-types";
 
 export const osName = async (): Promise<"windows" | "macos" | "linux"> => {
   return await invoke("os_name");
@@ -375,4 +381,20 @@ export const aggregateSolveStreet = async (
     maxIterations,
     enableCompression,
   });
+};
+
+/* Node locking (flop only) */
+
+/** Locks the given flop nodes in the current game. Call after
+ * `gameAllocateMemory` (and `gameSetBunching`) and before the first
+ * `gameExploitability` / `gameSolveStep`. Returns an error message, or null. */
+export const gameApplyNodeLocks = async (
+  locks: NodeLockInput[]
+): Promise<string | null> => {
+  return await invoke("game_apply_node_locks", { locks });
+};
+
+/** Root EV and equity of the solved game. Call after `gameFinalize`. */
+export const gameRootSummary = async (): Promise<RootSummary> => {
+  return await invoke("game_root_summary");
 };
